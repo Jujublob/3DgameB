@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>3DgameB — Mission Lancement</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div id="panel">
+      <div class="title">MISSION LANCEMENT</div>
+      <div id="objective">Récupère les 5 cellules d'énergie.</div>
+      <div class="cells">
+        <span id="cell-count">0 / 5</span>
+        <span id="cell-dots"><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+    </div>
+    <div id="hint">
+      <b>ZQSD / WASD</b> ou flèches : bouger · <b>Maj</b> : courir · <b>Espace</b> : sauter<br />
+      Glisser la souris : caméra · Molette : zoom · <b>E</b> : utiliser le pupitre
+    </div>
+    <div id="toast"></div>
+    <div id="countdown"></div>
+  </div>
+
+  <div id="overlay">
+    <div id="card">
+      <div class="eyebrow">3DgameB</div>
+      <h1 id="overlay-title">Mission Lancement</h1>
+      <p id="overlay-text">
+        La fusée est sur le pas de tir, mais il manque les 5 cellules d'énergie.
+        Explore le site, ramasse-les, puis active le pupitre de lancement et regarde la fusée décoller.
+      </p>
+      <div class="keys">
+        <span><b>ZQSD</b> / <b>WASD</b> : se déplacer</span>
+        <span><b>Maj</b> : courir</span>
+        <span><b>Espace</b> : sauter</span>
+        <span><b>Souris</b> : caméra</span>
+        <span><b>E</b> : pupitre</span>
+      </div>
+      <button id="play-btn">Jouer</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
