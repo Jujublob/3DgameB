@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>3DgameB — Mission Lancement</title>
+  <title>3DgameB — Mission Lune & Mars</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -19,7 +19,11 @@
 
   <div id="hud" class="hidden">
     <div id="panel">
-      <div class="title">MISSION LANCEMENT</div>
+      <div class="title">MISSION LUNE &amp; MARS</div>
+      <div id="location">
+        <span id="body-name">Terre</span>
+        <span id="gravity">Gravité 9,81 m/s²</span>
+      </div>
       <div id="objective">Récupère les 5 cellules d'énergie.</div>
       <div class="cells">
         <span id="cell-count">0 / 5</span>
@@ -32,15 +36,28 @@
     </div>
     <div id="toast"></div>
     <div id="countdown"></div>
+
+    <div id="travel" class="hidden">
+      <div id="travel-dest">Cap sur la Lune</div>
+      <div id="travel-sub">
+        <span id="travel-dist">Distance : 384 400 km</span>
+        <span id="travel-speed">Vitesse : 39 500 km/h</span>
+      </div>
+      <div id="travel-bar"><i id="travel-fill"></i></div>
+      <div id="travel-eta">Arrivée dans 7,0 s</div>
+    </div>
   </div>
+
+  <div id="fade"></div>
 
   <div id="overlay">
     <div id="card">
       <div class="eyebrow">3DgameB</div>
-      <h1 id="overlay-title">Mission Lancement</h1>
+      <h1 id="overlay-title">Mission Lune &amp; Mars</h1>
       <p id="overlay-text">
         La fusée est sur le pas de tir, mais il manque les 5 cellules d'énergie.
-        Explore le site, ramasse-les, puis active le pupitre de lancement et regarde la fusée décoller.
+        Ramasse-les, active le pupitre et décolle. Tu voyageras jusqu'à la Lune,
+        puis vers Mars, avant de rentrer sur Terre. La gravité change à chaque astre !
       </p>
       <div class="keys">
         <span><b>ZQSD</b> / <b>WASD</b> : se déplacer</span>
