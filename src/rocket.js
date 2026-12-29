@@ -173,7 +173,7 @@ export class Rocket {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
 
     const smokeMat = new THREE.ShaderMaterial({
-      uniforms: { uTex: { value: makeSmokeTexture() } },
+      uniforms: { uTex: { value: makeSmokeTexture() }, uColor: { value: new THREE.Color(0.84, 0.85, 0.88) } },
       vertexShader: /* glsl */`
         attribute float aSize;
         attribute float aAlpha;
@@ -187,15 +187,17 @@ export class Rocket {
       `,
       fragmentShader: /* glsl */`
         uniform sampler2D uTex;
+        uniform vec3 uColor;
         varying float vAlpha;
         void main() {
           vec4 t = texture2D(uTex, gl_PointCoord);
-          gl_FragColor = vec4(vec3(0.84, 0.85, 0.88), t.a * vAlpha);
+          gl_FragColor = vec4(uColor, t.a * vAlpha);
         }
       `,
       transparent: true,
       depthWrite: false,
     });
+    this.smokeMat = smokeMat;
     this.smokePoints = new THREE.Points(geo, smokeMat);
     this.smokePoints.frustumCulled = false;
     scene.add(this.smokePoints);
@@ -276,6 +278,56 @@ export class Rocket {
         this.flame.visible = false;
         this.fireLight.intensity = 0;
       }
+    } else if (this.state === 'travel') {
+      // Voyage interplanétaire : la position est pilotée par la scène de voyage
+      this.flame.visible = true;
+      const flick = 0.85 + Math.sin(t * 43) * 0.1 + Math.sin(t * 29) * 0.07;
+      this.flame.scale.set(1 + (flick - 0.85) * 0.6, flick * 1.3, 1 + (flick - 0.85) * 0.6);
+      this.fireLight.intensity = 0;
+    } else if (this.state === 'landing') {
+      // Atterrissage : descente freinée par le moteur, puis contact au sol
+      this.burnTime += dt;
+      const lp = Math.min(1, this.burnTime / this.landDur);
+      const y = this.landTo + (this.landFrom - this.landTo) * Math.pow(1 - lp, 2.4);
+      this.group.position.y = y;
+      this.flame.visible = true;
+      const flick = 0.85 + Math.sin(t * 47) * 0.1 + Math.sin(t * 33) * 0.07;
+      const shrink = 0.55 + 0.45 * (1 - lp);
+      this.flame.scale.set(shrink * (1 + (flick - 0.85) * 0.6), flick * shrink * 1.15, shrink * (1 + (flick - 0.85) * 0.6));
+      this.fireLight.intensity = 260 * flick * (0.35 + 0.65 * (1 - lp));
+      const h = y - this.landTo;
+      if (h < 14 && h > 0.05 && lp > 0.2) {
+        this.emitAcc += dt * 90 * (1 - h / 14);
+        while (this.emitAcc >= 1) {
+          this.emitAcc -= 1;
+          const a = Math.random() * Math.PI * 2;
+          const r = 0.6 + Math.random() * 2.4;
+          const sp = 4 + Math.random() * 9;
+          this._spawn(
+            this.group.position.x + Math.cos(a) * r,
+            this.landTo + 0.4 + Math.random() * 1.0,
+            this.group.position.z + Math.sin(a) * r,
+            Math.cos(a) * sp, 0.6 + Math.random() * 2.2, Math.sin(a) * sp,
+            1.4 + Math.random() * 1.4, 1.4, 5 + Math.random() * 3, 0.32 + Math.random() * 0.22,
+          );
+        }
+      }
+      if (lp >= 1) {
+        this.state = 'idle';
+        this.flame.visible = false;
+        this.flame.scale.set(1, 1, 1);
+        this.fireLight.intensity = 0;
+        for (let i = 0; i < 36; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = 5 + Math.random() * 10;
+          const rr = 1.2 + Math.random() * 1.4;
+          this._spawn(
+            Math.cos(a) * rr, this.landTo + 0.4 + Math.random() * 0.8, Math.sin(a) * rr,
+            Math.cos(a) * sp, 0.5 + Math.random() * 2, Math.sin(a) * sp,
+            1.4 + Math.random() * 1.4, 1.6, 6 + Math.random() * 3, 0.3 + Math.random() * 0.2,
+          );
+        }
+      }
     } else if (this.state === 'countdown') {
       // Petits jets de vapeur autour de la base
       this.emitAcc += dt * 14;
@@ -332,6 +384,49 @@ export class Rocket {
     geo.attributes.position.needsUpdate = true;
     geo.attributes.aSize.needsUpdate = true;
     geo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  /** Couleur de la fumée / poussière (différente sur Mars et la Lune). */
+  setSmokeColor(hex) {
+    const c = new THREE.Color(hex);
+    c.convertLinearToSRGB();
+    this.smokeMat.uniforms.uColor.value.copy(c);
+  }
+
+  /** Remet la fusée à l'état repos, posée sur le pas de tir. */
+  reset() {
+    this.state = 'idle';
+    this.vel = 0;
+    this.burnTime = 0;
+    this.emitAcc = 0;
+    this.flame.visible = false;
+    this.flame.scale.set(1, 1, 1);
+    this.fireLight.intensity = 0;
+    this.group.rotation.set(0, 0, 0);
+    for (const p of this.parts) p.life = 0;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.pPos[i * 3 + 1] = -999;
+      this.pAlphas[i] = 0;
+      this.pSizes[i] = 0;
+    }
+    const geo = this.smokePoints.geometry;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+  }
+
+  /** Démarre une descente motorée de fromY jusqu'à toY. */
+  startLanding(fromY, toY, dur = 5) {
+    this.state = 'landing';
+    this.burnTime = 0;
+    this.landDur = dur;
+    this.landFrom = fromY;
+    this.landTo = toY;
+    this.vel = 0;
+    this.emitAcc = 0;
+    this.group.rotation.set(0, 0, 0);
+    this.group.position.set(0, fromY, 0);
+    this.flame.visible = true;
   }
 
   /** Petites étincelles / vibrations pendant le compte à rebours (sans feu). */
