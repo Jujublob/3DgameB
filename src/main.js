@@ -1,7 +1,9 @@
 import * as THREE from 'three';
-import { createWorld, terrainHeight, MOUNT_TOP } from './world.js';
+import { createWorld } from './world.js';
+import { BODIES, MOUNT_TOP } from './bodies.js';
 import { Character } from './character.js';
 import { Rocket } from './rocket.js';
+import { Travel } from './travel.js';
 
 // ---------------------------------------------------------------- Rendu
 const canvas = document.getElementById('game');
@@ -15,48 +17,38 @@ renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1200);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1400);
 
-const world = createWorld(scene, renderer);
-const rocket = new Rocket(scene);
-rocket.group.position.set(0, MOUNT_TOP, 0);
-
-// ---------------------------------------------------------------- Personnages
-const player = new Character({
-  suit: 0xf26b1d, pants: 0x28324a, skin: 0xf1c27d, hair: 0x2b1d12, accent: 0xffd166, scale: 0.94,
-});
-scene.add(player.group);
-
-// PNJ 1 : technicien qui encourage
-const npcCheer = new Character({
-  suit: 0x2f7de0, pants: 0x1f2937, skin: 0xe0ac69, hair: 0x1c1c1c, accent: 0xfacc15, scale: 0.95,
-});
-npcCheer.group.position.set(-6.4, terrainHeight(-6.4, 9.0), 9.0);
-npcCheer.group.rotation.y = Math.atan2(0 - -6.4, 16 - 9.0);
-scene.add(npcCheer.group);
-
-// PNJ 2 : scientifique qui salue
-const npcWave = new Character({
-  suit: 0xf4f4f4, pants: 0x334155, skin: 0xffd7b4, hair: 0x7a4a2a, accent: 0x22c55e, scale: 0.97,
-});
-npcWave.group.position.set(-9.0, terrainHeight(-9.0, 12.5), 12.5);
-npcWave.group.rotation.y = Math.atan2(0 - -9.0, 16 - 12.5);
-scene.add(npcWave.group);
+// ---------------------------------------------------------------- Voyage : Terre → Lune → Mars → Terre
+const JOURNEY = [
+  { id: 'earth', final: false },
+  { id: 'moon', final: false },
+  { id: 'mars', final: false },
+  { id: 'earth', final: true },
+];
+// distance (km) et vitesse de croisière affichée (km/h) par trajet
+const LEGS = {
+  'earth>moon': { dist: 384400, speed: 39500, dur: 7.0 },
+  'moon>mars': { dist: 225000000, speed: 86000, dur: 8.0 },
+  'mars>earth': { dist: 225000000, speed: 72000, dur: 8.0 },
+};
 
 // ---------------------------------------------------------------- État du jeu
-const TOTAL_CELLS = world.cells.length;
 const state = {
   started: false,
-  phase: 'collect', // collect | ready | countdown | liftoff | done
+  phase: 'collect', // collect | ready | countdown | liftoff | travel | landing | done
+  bodyId: 'earth',
+  bodyIndex: 0,
   collected: 0,
   countdown: 0,
   countdownBeep: 0,
-  launchTime: 0,
   winTimer: -1,
-  topTower: false,
+  travelTime: 0,
+  travelDur: 0,
+  fading: false,
 };
 
-const pos = new THREE.Vector3(0, terrainHeight(0, 16), 16);
+const pos = new THREE.Vector3(0, 0, 16);
 const vel = new THREE.Vector3();
 const vyState = { vy: 0, grounded: true, y: pos.y };
 let charYaw = Math.PI;
@@ -74,11 +66,20 @@ const el = {
   overlayTitle: document.getElementById('overlay-title'),
   overlayText: document.getElementById('overlay-text'),
   playBtn: document.getElementById('play-btn'),
+  bodyName: document.getElementById('body-name'),
+  gravity: document.getElementById('gravity'),
   objective: document.getElementById('objective'),
   cellCount: document.getElementById('cell-count'),
   dots: [...document.querySelectorAll('#cell-dots i')],
   toast: document.getElementById('toast'),
   countdown: document.getElementById('countdown'),
+  travel: document.getElementById('travel'),
+  travelDest: document.getElementById('travel-dest'),
+  travelDist: document.getElementById('travel-dist'),
+  travelSpeed: document.getElementById('travel-speed'),
+  travelFill: document.getElementById('travel-fill'),
+  travelEta: document.getElementById('travel-eta'),
+  fade: document.getElementById('fade'),
 };
 
 let toastTimer = 0;
@@ -89,19 +90,40 @@ function toast(msg, ms = 3000) {
   toastTimer = setTimeout(() => el.toast.classList.remove('show'), ms);
 }
 
+const fmtGravity = (g) => `${g.toFixed(2).replace('.', ',')} m/s²`;
+const fmtSpeed = (v) => `${v.toLocaleString('fr-FR')} km/h`;
+
 function updateHUD() {
-  el.cellCount.textContent = `${state.collected} / ${TOTAL_CELLS}`;
+  const body = world ? world.body : BODIES.earth;
+  const total = world ? world.cells.length : 5;
+  el.bodyName.textContent = body.name;
+  el.gravity.textContent = `Gravité ${fmtGravity(body.gravity)}`;
+  el.cellCount.textContent = `${state.collected} / ${total}`;
   el.dots.forEach((d, i) => d.classList.toggle('on', i < state.collected));
-  if (state.phase === 'collect') {
-    el.objective.textContent = `Récupère les cellules d'énergie (${state.collected}/${TOTAL_CELLS}).`;
-  } else if (state.phase === 'ready') {
-    el.objective.textContent = 'Va au pupitre de lancement (écran bleu) et appuie sur E.';
-  } else if (state.phase === 'countdown') {
-    el.objective.textContent = 'Compte à rebours en cours...';
-  } else if (state.phase === 'liftoff') {
-    el.objective.textContent = 'Décollage ! La fusée monte vers l\'espace.';
-  } else {
-    el.objective.textContent = 'Mission accomplie !';
+  const next = JOURNEY[state.bodyIndex + 1];
+  const nextName = next ? BODIES[next.id].travelName : null;
+  const destName = BODIES[JOURNEY[state.bodyIndex].id].travelName;
+  switch (state.phase) {
+    case 'collect':
+      el.objective.textContent = `Récupère les 5 ${body.cellName} (${state.collected}/${total}).`;
+      break;
+    case 'ready':
+      el.objective.textContent = 'Va au pupitre de lancement (écran bleu) et appuie sur E.';
+      break;
+    case 'countdown':
+      el.objective.textContent = 'Compte à rebours en cours...';
+      break;
+    case 'liftoff':
+      el.objective.textContent = `Décollage ! Cap sur ${nextName}.`;
+      break;
+    case 'travel':
+      el.objective.textContent = `Voyage vers ${destName}...`;
+      break;
+    case 'landing':
+      el.objective.textContent = 'Atterrissage en cours...';
+      break;
+    default:
+      el.objective.textContent = 'Mission accomplie !';
   }
 }
 
@@ -165,12 +187,84 @@ function stopRumble() {
   a.rumble = null;
 }
 
+// ---------------------------------------------------------------- Fusée, voyage, personnages
+const rocket = new Rocket(scene);
+const travel = new Travel(scene, rocket);
+
+const player = new Character({
+  suit: 0xf26b1d, pants: 0x28324a, skin: 0xf1c27d, hair: 0x2b1d12, accent: 0xffd166, scale: 0.94,
+});
+scene.add(player.group);
+
+// PNJ 1 : technicien qui encourage (Terre)
+const npcCheer = new Character({
+  suit: 0x2f7de0, pants: 0x1f2937, skin: 0xe0ac69, hair: 0x1c1c1c, accent: 0xfacc15, scale: 0.95,
+});
+npcCheer.group.position.set(-6.4, 0, 9.0);
+npcCheer.group.rotation.y = Math.atan2(0 - -6.4, 16 - 9.0);
+scene.add(npcCheer.group);
+
+// PNJ 2 : scientifique qui salue (Terre)
+const npcWave = new Character({
+  suit: 0xf4f4f4, pants: 0x334155, skin: 0xffd7b4, hair: 0x7a4a2a, accent: 0x22c55e, scale: 0.97,
+});
+npcWave.group.position.set(-9.0, 0, 12.5);
+npcWave.group.rotation.y = Math.atan2(0 - -9.0, 16 - 12.5);
+scene.add(npcWave.group);
+
+// ---------------------------------------------------------------- Mondes
+let world = null;
+
+function loadBody(id, { landing = false } = {}) {
+  if (world) world.dispose();
+  world = createWorld(scene, renderer, id);
+  scene.environment = world.envMap;
+  scene.fog = world.fog;
+  scene.background = world.background;
+
+  rocket.reset();
+  rocket.group.scale.setScalar(1);
+  rocket.group.rotation.set(0, 0, 0);
+  rocket.group.position.set(0, MOUNT_TOP, 0);
+  rocket.group.visible = true;
+  rocket.setSmokeColor(world.body.smokeColor);
+  world.setTowerArm(false);
+
+  state.bodyId = id;
+  state.collected = 0;
+  state.phase = 'collect';
+  state.winTimer = -1;
+  state.countdown = 0;
+  state.fading = false;
+
+  pos.set(0, world.terrainHeight(0, 16), 16);
+  vel.set(0, 0, 0);
+  vyState.vy = 0;
+  vyState.grounded = true;
+  vyState.y = pos.y;
+  charYaw = Math.PI;
+  camYaw = 0;
+  camPitch = 0.3;
+  camDist = 7.5;
+  camLook.set(0, 8, 0);
+
+  player.group.position.copy(pos);
+  player.group.rotation.y = charYaw;
+  player.group.visible = !landing;
+
+  // les PNJ humains ne sont que sur Terre
+  const onEarth = id === 'earth';
+  npcCheer.group.visible = onEarth;
+  npcWave.group.visible = onEarth;
+  if (onEarth) {
+    npcCheer.group.position.y = world.terrainHeight(npcCheer.group.position.x, npcCheer.group.position.z);
+    npcWave.group.position.y = world.terrainHeight(npcWave.group.position.x, npcWave.group.position.z);
+  }
+  updateHUD();
+}
+
 // ---------------------------------------------------------------- Entrées
 const keys = new Set();
-const MOVE_KEYS = new Set([
-  'KeyW', 'KeyZ', 'KeyS', 'KeyA', 'KeyQ', 'KeyD',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-]);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -217,7 +311,8 @@ function tryInteract() {
     if (d < 3.2) startCountdown();
     else toast('Approche-toi du pupitre de lancement.', 2200);
   } else if (state.phase === 'collect') {
-    toast(`Il manque des cellules : ${state.collected}/${TOTAL_CELLS}.`, 2200);
+    const total = world.cells.length;
+    toast(`Il manque des cellules : ${state.collected}/${total}.`, 2200);
   }
 }
 
@@ -235,7 +330,7 @@ function startCountdown() {
 
 function startLiftoff() {
   state.phase = 'liftoff';
-  state.launchTime = 0;
+  state.winTimer = -1;
   rocket.state = 'liftoff';
   world.setTowerArm(true);
   el.countdown.classList.remove('show');
@@ -243,7 +338,8 @@ function startLiftoff() {
   startRumble();
   beep(110, 1.2, 'sawtooth', 0.25);
   updateHUD();
-  toast('Décollage ! 🚀', 3000);
+  const next = JOURNEY[state.bodyIndex + 1];
+  toast(`Décollage ! Cap sur ${BODIES[next.id].travelName}.`, 3600);
 }
 
 function startGame() {
@@ -256,10 +352,102 @@ function startGame() {
   camDist = 7.5;
   updateHUD();
   getAudio();
-  toast('Trouve les 5 cellules d\'énergie autour du pas de tir.', 3200);
+  const b = world.body;
+  toast(`Terre : trouve les 5 ${b.cellName} autour du pas de tir.`, 3400);
 }
 
 el.playBtn.addEventListener('click', startGame);
+
+// ---------------------------------------------------------------- Voyage interplanétaire
+function beginTravel() {
+  const next = JOURNEY[state.bodyIndex + 1];
+  if (!next) return;
+  state.bodyIndex += 1;
+  const leg = LEGS[`${state.bodyId}>${next.id}`];
+  const dest = BODIES[next.id];
+
+  state.phase = 'travel';
+  state.travelTime = 0;
+  state.travelDur = leg.dur;
+  state.fading = false;
+
+  // on masque le monde : place au vide spatial
+  world.root.visible = false;
+  scene.fog = null;
+  scene.background = new THREE.Color(0x000000);
+  scene.environment = null;
+  player.group.visible = false;
+  npcCheer.group.visible = false;
+  npcWave.group.visible = false;
+
+  travel.start(next.id, leg.dur);
+
+  el.travelDest.textContent = `Cap sur ${dest.travelName}`;
+  el.travelDist.textContent = `Distance : ${leg.dist.toLocaleString('fr-FR')} km`;
+  el.travelSpeed.textContent = `Vitesse : ${fmtSpeed(leg.speed)}`;
+  el.travelEta.textContent = `Arrivée dans ${leg.dur.toFixed(1).replace('.', ',')} s`;
+  el.travelFill.style.width = '0%';
+  el.travel.classList.remove('hidden');
+  updateHUD();
+  beep(520, 0.2, 'sine', 0.1);
+}
+
+function updateTravel(dt) {
+  state.travelTime += dt;
+  travel.update(dt, camera);
+  const p = Math.min(1, state.travelTime / state.travelDur);
+  el.travelFill.style.width = `${(p * 100).toFixed(1)}%`;
+  const left = Math.max(0, state.travelDur - state.travelTime);
+  el.travelEta.textContent = `Arrivée dans ${left.toFixed(1).replace('.', ',')} s`;
+  if (p >= 1 && !state.fading) startArrival();
+}
+
+function startArrival() {
+  state.fading = true;
+  el.fade.classList.add('on');
+  setTimeout(() => {
+    const entry = JOURNEY[state.bodyIndex];
+    travel.stop();
+    el.travel.classList.add('hidden');
+    loadBody(entry.id, { landing: true });
+    scene.environment = world.envMap;
+    scene.fog = world.fog;
+    scene.background = world.background;
+
+    state.phase = 'landing';
+    rocket.startLanding(40, MOUNT_TOP, 5.0);
+    camLook.set(0, 46, 0);
+    camera.position.set(24, 8, 32);
+    camera.lookAt(camLook);
+    el.fade.classList.remove('on');
+    state.fading = false;
+    updateHUD();
+    beep(220, 0.5, 'sine', 0.08);
+  }, 380);
+}
+
+function finishLanding() {
+  const entry = JOURNEY[state.bodyIndex];
+  player.group.visible = true;
+  if (entry.final) {
+    state.phase = 'done';
+    updateHUD();
+    el.overlayTitle.textContent = 'Mission accomplie !';
+    el.overlayText.textContent =
+      "Tu as décollé de la Terre, marché sur la Lune, exploré Mars, puis tu es rentré. Bravo, astronaute !";
+    el.playBtn.textContent = 'Rejouer';
+    el.playBtn.onclick = () => window.location.reload();
+    el.overlay.classList.remove('hidden');
+    beep(880, 0.3, 'triangle', 0.14);
+    setTimeout(() => beep(1180, 0.4, 'triangle', 0.12), 160);
+  } else {
+    state.phase = 'collect';
+    updateHUD();
+    const b = world.body;
+    toast(`Bienvenue sur ${b.travelName} ! Gravité ${fmtGravity(b.gravity)}. Trouve les 5 ${b.cellName}.`, 5200);
+    beep(760, 0.25, 'sine', 0.1);
+  }
+}
 
 // ---------------------------------------------------------------- Mise à jour du joueur
 function updatePlayer(dt, t) {
@@ -271,15 +459,20 @@ function updatePlayer(dt, t) {
   if (keys.has('KeyD') || keys.has('ArrowRight')) wish.add(right);
   if (keys.has('KeyA') || keys.has('KeyQ') || keys.has('ArrowLeft')) wish.sub(right);
 
-  const locked = state.phase === 'countdown' || state.phase === 'liftoff' || state.phase === 'done';
+  const locked = ['countdown', 'liftoff', 'travel', 'landing', 'done'].includes(state.phase);
   const hasInput = wish.lengthSq() > 0.001 && !locked;
   if (hasInput) wish.normalize();
+
+  // Gravité du corps céleste : 9,81 (Terre), 1,62 (Lune), 3,72 (Mars)
+  const body = world.body;
+  const g = body.gravity;
+  const gFactor = THREE.MathUtils.clamp(g / 9.81, 0.62, 1);
 
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const maxSpeed = hasInput ? (sprint ? 9.0 : 4.6) : 0;
   const targetVx = wish.x * maxSpeed;
   const targetVz = wish.z * maxSpeed;
-  const accel = vyState.grounded ? 12 : 3.5;
+  const accel = (vyState.grounded ? 12 : 3.5) * gFactor;
   const k = 1 - Math.exp(-dt * accel);
   vel.x += (targetVx - vel.x) * k;
   vel.z += (targetVz - vel.z) * k;
@@ -308,15 +501,15 @@ function updatePlayer(dt, t) {
     pos.z *= rMax / rr;
   }
 
-  // Saut et gravité
-  const groundY = terrainHeight(pos.x, pos.z);
+  // Saut et gravité réalistes : v = racine(2 * g * h)
+  const groundY = world.terrainHeight(pos.x, pos.z);
   if (vyState.grounded && keys.has('Space') && !locked) {
-    vyState.vy = 7.4;
+    vyState.vy = Math.sqrt(2 * g * body.jumpHeight);
     vyState.grounded = false;
     beep(320, 0.08, 'sine', 0.07);
   }
   if (!vyState.grounded) {
-    vyState.vy -= 20 * dt;
+    vyState.vy -= g * dt;
     vyState.y += vyState.vy * dt;
     if (vyState.y <= groundY) {
       vyState.y = groundY;
@@ -354,13 +547,14 @@ function updatePlayer(dt, t) {
         c.group.visible = false;
         state.collected += 1;
         beep(920 + state.collected * 70, 0.18, 'triangle', 0.15);
-        updateHUD();
-        if (state.collected >= TOTAL_CELLS) {
+        const total = world.cells.length;
+        if (state.collected >= total) {
           state.phase = 'ready';
           updateHUD();
           toast('Toutes les cellules sont là ! Direction le pupitre (E).', 4200);
         } else {
-          toast(`Cellule récupérée (${state.collected}/${TOTAL_CELLS})`, 2000);
+          updateHUD();
+          toast(`Cellule récupérée (${state.collected}/${total})`, 2000);
         }
       }
     }
@@ -378,7 +572,6 @@ function updateCamera(dt, t) {
 
   if (state.phase === 'liftoff' || state.phase === 'done') {
     // Caméra cinématique au sol qui suit la fusée
-    state.launchTime += dt;
     const cp = new THREE.Vector3(17, 2.6, 21);
     camera.position.lerp(cp, 1 - Math.exp(-dt * 2.2));
     const target = new THREE.Vector3(
@@ -395,17 +588,34 @@ function updateCamera(dt, t) {
     return;
   }
 
+  if (state.phase === 'landing') {
+    // Caméra cinématique : la fusée descend vers le pas de tir
+    const rp = rocket.group.position;
+    camera.position.lerp(new THREE.Vector3(24, 8, 32), 1 - Math.exp(-dt * 2.5));
+    const target = new THREE.Vector3(rp.x, rp.y + 6, rp.z);
+    camLook.lerp(target, 1 - Math.exp(-dt * 4));
+    camera.lookAt(camLook);
+    return;
+  }
+
   // Caméra 3e personne
   const tx = pos.x;
   const ty = pos.y + 1.55;
   const tz = pos.z;
   const cp = Math.cos(camPitch);
   const sp = Math.sin(camPitch);
-  let cx = tx + Math.sin(camYaw) * camDist * cp;
+  const cx = tx + Math.sin(camYaw) * camDist * cp;
   let cy = ty + camDist * sp + 0.4;
-  let cz = tz + Math.cos(camYaw) * camDist * cp;
-  const minY = terrainHeight(cx, cz) + 0.6;
+  const cz = tz + Math.cos(camYaw) * camDist * cp;
+  const minY = world.terrainHeight(cx, cz) + 0.6;
   if (cy < minY) cy = minY;
+  // si un relief (bord de cratère, colline) masque le personnage, on monte la caméra
+  for (const f of [0.35, 0.6, 0.82]) {
+    const sx = tx + (cx - tx) * f;
+    const sz = tz + (cz - tz) * f;
+    const need = ty + (world.terrainHeight(sx, sz) + 0.55 - ty) / f;
+    if (cy < need) cy = need;
+  }
   camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.exp(-dt * 14));
   camLook.lerp(new THREE.Vector3(tx, ty, tz), 1 - Math.exp(-dt * 18));
   camera.lookAt(camLook);
@@ -419,21 +629,30 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
-  world.update(dt, elapsed);
+  if (travel.active) updateTravel(dt);
+  else world.update(dt, elapsed);
 
-  // PNJ animés
-  const cheer = state.phase === 'liftoff' || state.phase === 'done' || state.phase === 'countdown' ? 1 : 0;
-  const nearCheer = Math.hypot(pos.x - npcCheer.group.position.x, pos.z - npcCheer.group.position.z) < 9;
-  npcCheer.update(dt, { speed: 0, grounded: true, time: elapsed, cheer: cheer || (nearCheer && state.started && Math.sin(elapsed * 0.5) > 0.55 ? 1 : 0) });
-  const waveOn = Math.sin(elapsed * 0.7) > -0.2 ? 1 : 0;
-  npcWave.update(dt, { speed: 0, grounded: true, time: elapsed, wave: cheer ? 0 : (state.started ? waveOn : 1 * waveOn), cheer: cheer * 0.9 });
-
-  if (state.started) {
-    updatePlayer(dt, elapsed);
-  } else {
-    // Attire l'œil : le joueur regarde la fusée
-    player.update(dt, { speed: 0, grounded: true, time: elapsed });
+  // PNJ animés (Terre)
+  if (npcCheer.group.visible) {
+    const cheerOn = ['countdown', 'liftoff', 'landing'].includes(state.phase) ? 1 : 0;
+    const nearCheer = Math.hypot(pos.x - npcCheer.group.position.x, pos.z - npcCheer.group.position.z) < 9;
+    npcCheer.update(dt, {
+      speed: 0, grounded: true, time: elapsed,
+      cheer: cheerOn || (nearCheer && state.started && Math.sin(elapsed * 0.5) > 0.55 ? 1 : 0),
+    });
   }
+  if (npcWave.group.visible) {
+    const cheerOn = ['countdown', 'liftoff', 'landing'].includes(state.phase) ? 1 : 0;
+    const waveOn = Math.sin(elapsed * 0.7) > -0.2 ? 1 : 0;
+    npcWave.update(dt, {
+      speed: 0, grounded: true, time: elapsed,
+      wave: cheerOn ? 0 : (state.started ? waveOn : waveOn),
+      cheer: cheerOn * 0.9,
+    });
+  }
+
+  if (state.started) updatePlayer(dt, elapsed);
+  else player.update(dt, { speed: 0, grounded: true, time: elapsed });
 
   // Compte à rebours
   if (state.phase === 'countdown') {
@@ -449,34 +668,33 @@ function frame() {
 
   rocket.update(dt, elapsed);
 
-  // Fin de mission
+  // Fin du décollage → voyage
   if (state.phase === 'liftoff' && rocket.state === 'gone' && state.winTimer < 0) {
-    state.winTimer = 2.2;
+    state.winTimer = 1.8;
     stopRumble();
   }
   if (state.winTimer > 0) {
     state.winTimer -= dt;
-    if (state.winTimer <= 0 && state.phase === 'liftoff') {
-      state.phase = 'done';
-      updateHUD();
-      el.overlayTitle.textContent = 'Mission accomplie !';
-      el.overlayText.textContent = 'La fusée a quitté le pas de tir et file vers l\'espace. Bravo, astronaute !';
-      el.playBtn.textContent = 'Rejouer';
-      el.playBtn.onclick = () => window.location.reload();
-      el.overlay.classList.remove('hidden');
+    if (state.winTimer <= 0) {
+      state.winTimer = -1;
+      if (state.phase === 'liftoff') beginTravel();
     }
   }
 
-  updateCamera(dt, elapsed);
+  // Fin de l'atterrissage
+  if (state.phase === 'landing' && rocket.state === 'idle') finishLanding();
+
+  if (!travel.active) updateCamera(dt, elapsed);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
 // Accès de débogage (console du navigateur)
-window.__game = { state, pos, rocket, world, keys, startGame, startCountdown };
+window.__game = {
+  state, pos, rocket, keys, travel, startGame, startCountdown, beginTravel, loadBody,
+  get world() { return world; },
+};
 
-// Première image : on place le joueur
-player.group.position.copy(pos);
-player.group.rotation.y = charYaw;
-updateHUD();
+// ---------------------------------------------------------------- Démarrage
+loadBody('earth');
 requestAnimationFrame(frame);
