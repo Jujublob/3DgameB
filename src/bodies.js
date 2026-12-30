@@ -4,11 +4,21 @@ import { makeStars, sunSprite, planetTexture, gradientDome, glowTexture, ringMes
 import { PLANET_DATA } from './planets.js';
 import { fbm2, ridged2, worley2 } from './noise.js';
 
-export const PAD_RADIUS = 10.4;
+export const PAD_RADIUS = 24; // grand pas de tir (1 unité = 1 m : Saturn V = 110 m)
 export const PAD_HEIGHT = 0.3;
-export const MOUNT_TOP = PAD_HEIGHT + 0.8; // la fusée est posée ici
+export const MOUNT_TOP = PAD_HEIGHT + 0.5; // le véhicule est posé ici
 export const DECK_RADIUS = 17.6; // plateforme des stations aériennes (géantes)
 export const CLOUD_Y = -7.5; // niveau de la mer de nuages sous les stations
+
+// Trois pas de tir sur Terre : A (Saturn V), B (Starship), C (SLS + NERVA).
+export const EARTH_PADS = [
+  { id: 'saturn5', label: 'A', x: 0, z: 0 },
+  { id: 'starship', label: 'B', x: 66, z: 0 },
+  { id: 'ntr', label: 'C', x: -66, z: 0 },
+];
+export function padAt(id) {
+  return EARTH_PADS.find((p) => p.id === id) || EARTH_PADS[0];
+}
 
 const smooth = THREE.MathUtils.smoothstep;
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -56,17 +66,24 @@ function peakField(x, z, list) {
   return h;
 }
 
-/** Terre : prairies vallonnées, collines au loin, lac d'eau liquide. */
-export const LAKE = { x: -27, z: -12, r: 9.6, level: -0.65 };
+/** Terre : prairies vallonnées, collines au loin, lac d'eau liquide, 3 pas de tir aplatis. */
+export const LAKE = { x: -28, z: -42, r: 9.6, level: -0.65 };
 export function earthHeight(x, z) {
+  let dmin = Infinity;
+  for (const p of EARTH_PADS) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < dmin) dmin = d;
+  }
+  if (dmin < PAD_RADIUS) return PAD_HEIGHT;
   const r = Math.hypot(x, z);
-  if (r < PAD_RADIUS) return PAD_HEIGHT;
   const n = fbm2(x * 0.03, z * 0.03, 5, 11);
   const hills = smooth(r, 46, 150) * (fbm2(x * 0.02 + 9, z * 0.02 - 3, 4, 12) * 26);
-  let h = (n - 0.42) * 6 + hills;
+  // relief lointain : la planète continue à l'infini
+  const far = smooth(r, 150, 420) * (fbm2(x * 0.006 + 3, z * 0.006 - 7, 4, 17) - 0.4) * 46;
+  let h = (n - 0.42) * 6 + hills + far;
   const ld = Math.hypot(x - LAKE.x, z - LAKE.z);
   if (ld < 13) h -= 3.6 * (1 - smooth(ld, 4.5, 12.5));
-  return h * smooth(r, PAD_RADIUS, PAD_RADIUS + 10);
+  return lerp(PAD_HEIGHT, h, smooth(dmin, PAD_RADIUS, PAD_RADIUS + 16));
 }
 
 /** Lune : régolithe vallonné + cratères (cuvette et bourrelet). */
