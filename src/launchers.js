@@ -174,7 +174,7 @@ export function buildNTR(M) {
 
   return {
     group, lower, upper, boosters, stageH: 64, height: 112, width: 16.8,
-    flame: { y: -1.8, r: 2.4, len: 30, boosters: [{ x: -6.55, z: 0, r: 1.3, len: 26 }, { x: 54, z: 0, r: 1.3, len: 26 }] },
+    flame: { y: -1.8, r: 2.4, len: 30, boosters: [{ x: -6.55, z: 0, r: 1.3, len: 26 }, { x: 6.55, z: 0, r: 1.3, len: 26 }] },
     plasma: { y: 102, r: 4.0 },
   };
 }
