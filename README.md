@@ -1,57 +1,88 @@
-# 3DgameB — Mission Système solaire
+# Mission Système solaire — 3DgameB
 
 Jeu d'exploration 3D dans le système solaire (Three.js 0.170, sans build).
+Explore librement 10 mondes : Mercure, Vénus, Terre, Lune, Mars, Jupiter, Saturne,
+Uranus, Neptune et Pluton.
 
-## Lancer le jeu
+## Lancer
 
-Ouvre `index.html` avec un serveur local (par exemple `python3 -m http.server`) puis ouvre la page dans un navigateur.
+Sers le dossier avec un serveur statique, puis ouvre `index.html` :
 
-## But
+```bash
+python3 -m http.server 8080
+```
 
-Explore la Terre, puis pars pour les 8 planètes, la Lune et Pluton. Chaque astre a sa vraie gravité, sa vraie luminosité, ses vrais reliefs et son ambiance propre (ciel, brouillard, particules, ombres).
+Commandes : `ZQSD` / `WASD` pour marcher, `Maj` pour courir, `Espace` pour sauter,
+clic sur l'écran pour capturer la souris (souris captive : elle pilote la caméra sans glisser, `Échap` pour la libérer),
+`V` pour passer de la vue 3e personne à la vue depuis la tête du personnage, molette pour le zoom,
+`E` pour le pupitre, `M` pour la carte.
 
-Sur chaque astre, tu peux marcher sans limite : le sol suit le joueur. Sur les géantes gazeuses, il n'y a pas de sol : tu explores une station au-dessus de la mer de nuages.
+## Exploration
 
-## Commandes
+- Aucun cristal : le but est d'explorer.
+- **Aucun mur invisible** sur les planètes : le sol est une tuile de 240 m qui suit
+  le joueur, le relief continue à l'infini.
+- Sur les géantes (Jupiter, Saturne, Uranus, Neptune) il n'y a pas de sol : on explore
+  une station aérostat posée sur le sommet des nuages (niveau 1 bar).
+- Gravité, saut, luminosité, températures et pressions sont les valeurs réelles.
+- Fiche astre à droite : diamètre, gravité, distance au Soleil, jour, année, température,
+  luminosité (W/m²), pression, atmosphère, vitesse orbitale, reliefs.
 
-- `ZQSD` / `WASD` ou flèches : marcher
-- `Maj` : courir
-- `Espace` : sauter
-- Clic sur l'écran : capturer la souris (souris captive : elle pilote la caméra sans glisser, `Échap` pour la libérer)
-- `V` : passer de la vue 3e personne à la vue depuis la tête du personnage
-- Molette : zoom
-- `E` : pupitre de navigation (carte du système solaire)
-- `M` : carte du système solaire
+## Mission : lanceur + combinaison
 
-## Missions
+Ouvre la carte (`M` ou pupitre `E`), choisis une destination, puis prépare la mission.
+Tu choisis un **lanceur** et une **combinaison spatiale**. Tu es responsable de tes choix :
+un mauvais choix fait échouer la mission.
 
-Avant chaque départ, choisis un lanceur et une combinaison spatiale :
+### Lanceurs (3 pas de tir sur Terre : A, B, C)
 
-- 3 lanceurs sur 3 pas de tir (Terre) : Saturn V (pas A), Starship (pas B), SLS + NERVA (pas C).
-- 6 combinaisons : EMU, A7L, Z-2 (Mars), Vénus, Mercure, cryogénique (géantes).
-- Chaque destination a des besoins réels (vitesse totale, entrée atmosphérique, température, mode d'atterrissage).
-- Le véhicule d'arrivée dépend de la destination (module lunaire, atterrisseur Mars, Venera, sonde, aérostat, capsule).
-- Un mauvais choix peut faire échouer la mission : carburant, entrée atmosphérique, atterrissage ou combinaison.
+| Lanceur | Taille | Δv utile | Entrée max | Atterrissage | Rôle |
+|---|---|---|---|---|---|
+| Saturn V (pas A) | 110,6 m | 15,8 km/s | 11 km/s | rétrofusée, aérofreinage | Lune, Mars, Vénus |
+| Starship cargo (pas B) | 121 m | 17,2 km/s | 8 km/s | aérofreinage, aérostat | Mars |
+| SLS + NERVA (pas C) | 112 m | 23,5 km/s | aucune | rétrofusée, aérostat | Lune, Mercure, géantes, Pluton |
 
-## Technique
+### Combinaisons
 
-- Three.js 0.170 chargé par CDN (import map dans `index.html`).
-- Rendu PBR, ciel procédural, ombres, post-traitement (lumière volumétrique, flou de mouvement, étalonnage).
-- Textures procédurales (canvas). Sons synthétisés par Web Audio.
-- 1 unité = 1 mètre.
+EMU (Terre, Lune) · Apollo A7L (Lune) · Mars Z-2 (Mars) · Vénus (concept, 464 °C, 92 bar) ·
+Mercure (bouclier solaire) · Cryo (géantes, Pluton).
+
+### Échecs possibles
+
+- **Carburant** : Δv du lanceur inférieur au besoin de la destination → panne en route.
+- **Entrée atmosphérique** : bouclier trop faible pour la vitesse d'entrée (ex. Starship vers Vénus).
+- **Atterrissage** : mode d'arrivée incompatible (ex. SLS + NERVA vers Mars ou Vénus).
+- **Combinaison** : sortie impossible (température, pression, milieu).
+
+Après un échec, le bouton « Réessayer » ramène à la base de départ.
+
+### Ce qui change à l'arrivée
+
+Le véhicule d'arrivée est propre à la destination : module lunaire Apollo (LM),
+étage de descente Mars (bouclier + grue), module Venera (sphère blindée),
+atterrisseur Mercure à bouclier solaire, atterrisseur Pluton, capsule Apollo
+pour le retour sur Terre, ou aérostat à ballon H₂ pour les géantes.
+
+### Sortie et entrée d'atmosphère
+
+- Décollage : Max-Q, séparation du 1er étage, sortie de l'atmosphère (100 km),
+  puis voyage interplanétaire (distance réelle, durée réelle, durée compressée).
+- Arrivée : entrée atmosphérique avec plasma et bouclier (vitesse et échauffement
+  réels), puis freinage (rétrofusée, parachutes, grue ou ballon).
+
+## Sons
+
+Sons 100 % procéduraux (WebAudio) : ambiance par astre, pas, saut, atterrissage,
+réacteur, séparation d'étage, voyage, alarme, explosion, interface. Bouton 🔊 pour couper.
 
 ## Fichiers
 
-- `index.html` — page, HUD, panneaux (carte, préparation, échec).
-- `style.css` — styles.
-- `src/main.js` — boucle, joueur, caméra (3e personne, vue tête, cinématiques), carte, préparation de mission, phases de vol.
-- `src/missions.js` — données réelles des lanceurs, des combinaisons et des destinations ; règle `checkMission`.
-- `src/rocket.js` — classe `Rocket` (décollage, étagement, voyage, entrée, atterrissage, particules).
-- `src/vehicle-kit.js`, `src/launchers.js`, `src/landers.js`, `src/vehicles.js` — modèles 3D des véhicules.
-- `src/character.js` — astronaute et combinaisons.
-- `src/bodies.js` — les 10 astres : reliefs, ciels, lumières, réglages.
-- `src/world.js` — construction du monde, sol infini, pas de tir et stations.
-- `src/towers.js`, `src/decor.js` — mâts de lancement et décor propre à chaque astre.
-- `src/travel.js` — voyage interplanétaire.
-- `src/space.js`, `src/planets.js`, `src/surface.js`, `src/particles.js`, `src/postfx.js`, `src/noise.js` — espace, planètes, textures, effets.
-- `src/sound.js` — sons Web Audio.
+- `src/main.js` — boucle, joueur, caméra, carte, préparation de mission, phases de vol.
+- `src/missions.js` — données des lanceurs, combinaisons, environnements, règles d'échec.
+- `src/rocket.js` — véhicules 3D (lanceurs et véhicules d'arrivée), flammes, plasma, particules.
+- `src/character.js` — astronaute en combinaison (6 combinaisons).
+- `src/world.js` — sol infini, pas de tir, tours, décor, eau, stations, ciels.
+- `src/bodies.js` — les 10 astres, reliefs, ciels et étalonnage.
+- `src/planets.js` — mesures réelles, distances orbitales, durées.
+- `src/surface.js`, `src/noise.js`, `src/space.js` — textures PBR et bruit procéduraux.
+- `src/travel.js`, `src/postfx.js`, `src/particles.js`, `src/sound.js`.
