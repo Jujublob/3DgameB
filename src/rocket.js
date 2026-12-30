@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import { buildVehicle } from './vehicles.js';
+
+export { buildVehicle };
+
+// ======================================================================
+// Particules (fumée, poussière, étincelles)
+// ======================================================================
 
 function makeSmokeTexture() {
   const c = document.createElement('canvas');
@@ -10,159 +17,81 @@ function makeSmokeTexture() {
   g.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
-  const tex = new THREE.CanvasTexture(c);
-  return tex;
+  return new THREE.CanvasTexture(c);
 }
 
-const MAX_PARTICLES = 900;
+const MAX_PARTICLES = 1200;
 
-/** Fusée réaliste stylisée avec flammes, fumée (particules) et décollage. */
+const PLASMA_VERT = /* glsl */`
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    vN = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vV = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+const PLASMA_FRAG = /* glsl */`
+  uniform vec3 uColor;
+  uniform float uAlpha;
+  uniform float uTime;
+  varying vec3 vN;
+  varying vec3 vV;
+  void main() {
+    float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.7);
+    float flick = 0.82 + 0.18 * sin(uTime * 38.0 + vN.y * 9.0);
+    vec3 c = mix(uColor, vec3(1.0, 0.96, 0.86), f * 0.55);
+    gl_FragColor = vec4(c * (0.55 + f * 1.6), f * uAlpha * flick);
+  }
+`;
+
+/**
+ * Fusée / véhicule actif : décollage, étagement, voyage, entrée atmosphérique et atterrissage.
+ */
 export class Rocket {
   constructor(scene) {
+    this.scene = scene;
     this.group = new THREE.Group();
     scene.add(this.group);
 
-    this.state = 'idle'; // idle | countdown | liftoff | gone
+    this.state = 'idle'; // idle | countdown | liftoff | gone | travel | landing
+    this.typeId = null;
+    this.vehicle = null;
+    this.length = 20;
+    this.height = 20;
     this.vel = 0;
     this.burnTime = 0;
-    this.time = 0;
-    this.emitAcc = 0;
+    this.flightTime = 0;
+    this.landT = 0;
+    this.landDur = 5;
+    this.landMode = 'retro';
+    this.landEntry = false;
+    this.velAcc = 0;
 
-    const white = new THREE.MeshStandardMaterial({
-      color: 0xf1f1f1, roughness: 0.32, metalness: 0.4, envMapIntensity: 1.1,
-    });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1b1f27, roughness: 0.45, metalness: 0.6 });
-    const orange = new THREE.MeshStandardMaterial({ color: 0xf05a1c, roughness: 0.45, metalness: 0.2 });
-    const metal = new THREE.MeshStandardMaterial({ color: 0x7d8590, roughness: 0.3, metalness: 0.95 });
-    const windowMat = new THREE.MeshStandardMaterial({
-      color: 0x0e1a2b, roughness: 0.08, metalness: 0.9, emissive: 0x16324a, emissiveIntensity: 0.5,
-    });
-
-    const R = 1.15;
-    const BODY_H = 14;
-
-    // Corps principal
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(R, R, BODY_H, 40, 1), white);
-    body.position.y = BODY_H / 2;
-    this.group.add(body);
-
-    // Ogive (lathe)
-    const nosePts = [
-      new THREE.Vector2(R, 0), new THREE.Vector2(R * 0.985, 0.8), new THREE.Vector2(R * 0.9, 1.7),
-      new THREE.Vector2(R * 0.72, 2.6), new THREE.Vector2(R * 0.45, 3.4), new THREE.Vector2(R * 0.18, 4.0),
-      new THREE.Vector2(0.001, 4.3),
-    ];
-    const nose = new THREE.Mesh(new THREE.LatheGeometry(nosePts, 40), white);
-    nose.position.y = BODY_H;
-    this.group.add(nose);
-
-    // Bagues de couleur
-    const band = (y, h, m) => {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(R + 0.012, R + 0.012, h, 40), m);
-      b.position.y = y;
-      this.group.add(b);
-    };
-    band(2.1, 0.7, orange);
-    band(3.05, 0.22, dark);
-    band(9.2, 0.5, dark);
-    band(13.2, 0.5, orange);
-    band(BODY_H + 0.05, 0.3, dark); // jonction ogive
-
-    // Hublot
-    const win = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 24), windowMat);
-    win.rotation.x = Math.PI / 2;
-    win.position.set(0, 11.0, R + 0.005);
-    this.group.add(win);
-
-    // Moteurs (tuyères)
-    const nozzleGeo = new THREE.CylinderGeometry(0.42, 0.62, 0.95, 24, 1, true);
-    const nozzleMat = new THREE.MeshStandardMaterial({
-      color: 0x3c4047, roughness: 0.35, metalness: 0.95, side: THREE.DoubleSide,
-    });
-    for (const x of [-0.5, 0.5]) {
-      const n = new THREE.Mesh(nozzleGeo, nozzleMat);
-      n.position.set(x, -0.48, 0);
-      this.group.add(n);
-    }
-
-    // Ailerons (4)
-    const finShape = new THREE.Shape();
-    finShape.moveTo(0, 0);
-    finShape.lineTo(1.25, -0.25);
-    finShape.lineTo(1.25, 0.55);
-    finShape.lineTo(0, 3.4);
-    finShape.lineTo(0, 0);
-    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.14, bevelEnabled: false });
-    finGeo.translate(0, 0, -0.07);
-    for (let i = 0; i < 4; i++) {
-      const pivot = new THREE.Group();
-      pivot.rotation.y = Math.PI / 4 + (i * Math.PI) / 2;
-      const fin = new THREE.Mesh(finGeo, dark);
-      fin.position.x = R - 0.02;
-      fin.position.y = 0.1;
-      pivot.add(fin);
-      this.group.add(pivot);
-    }
-
-    // Boosters latéraux
-    for (const side of [-1, 1]) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 7.2, 28), white);
-      b.position.set(side * 1.72, 3.7, 0);
-      this.group.add(b);
-      const bn = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.5, 28), orange);
-      bn.position.set(side * 1.72, 8.05, 0);
-      this.group.add(bn);
-      const bb = new THREE.Mesh(new THREE.CylinderGeometry(0.512, 0.512, 0.4, 28), dark);
-      bb.position.set(side * 1.72, 0.6, 0);
-      this.group.add(bb);
-      const bnoz = new THREE.Mesh(nozzleGeo, nozzleMat);
-      bnoz.scale.set(0.72, 0.72, 0.72);
-      bnoz.position.set(side * 1.72, -0.35, 0);
-      this.group.add(bnoz);
-    }
-
-    // Flammes
+    // flammes (reconstruites par setType)
     this.flame = new THREE.Group();
-    this.flame.position.y = -0.6;
-    const outerMat = new THREE.MeshBasicMaterial({
-      color: 0xff9a2e, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending,
-      depthWrite: false, side: THREE.DoubleSide,
-    });
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: 0xcfe8ff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
-      depthWrite: false, side: THREE.DoubleSide,
-    });
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.75, 5.5, 20, 1, true), outerMat);
-    outer.rotation.x = Math.PI;
-    outer.position.y = -2.75;
-    this.flame.add(outer);
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.4, 3.0, 16, 1, true), innerMat);
-    inner.rotation.x = Math.PI;
-    inner.position.y = -1.5;
-    this.flame.add(inner);
-    // flammes des boosters
-    for (const side of [-1, 1]) {
-      const bf = new THREE.Mesh(new THREE.ConeGeometry(0.33, 3.2, 16, 1, true), outerMat);
-      bf.rotation.x = Math.PI;
-      bf.position.set(side * 1.72, -1.6, 0);
-      this.flame.add(bf);
-    }
-    this.flame.visible = false;
     this.group.add(this.flame);
+    this.flameCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff0c8, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    this.flameOuterMat = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
 
-    this.fireLight = new THREE.PointLight(0xff8a3a, 0, 80, 2);
-    this.fireLight.position.y = -2;
+    // plasma d'entrée atmosphérique
+    this.plasma = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 32, 24),
+      new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: new THREE.Color(1.0, 0.5, 0.16) }, uAlpha: { value: 0 }, uTime: { value: 0 } },
+        vertexShader: PLASMA_VERT, fragmentShader: PLASMA_FRAG,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+      }),
+    );
+    this.plasma.visible = false;
+    this.group.add(this.plasma);
+
+    this.fireLight = new THREE.PointLight(0xff8a3a, 0, 320, 2);
+    this.fireLight.position.y = -3;
     this.group.add(this.fireLight);
 
-    this.group.traverse((o) => {
-      if (o.isMesh && o.material !== outerMat && o.material !== innerMat) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-      }
-    });
-
-    // ---------- Particules de fumée ----------
-    this.scene = scene;
+    // ---------- Particules ----------
     const pos = new Float32Array(MAX_PARTICLES * 3);
     const sizes = new Float32Array(MAX_PARTICLES);
     const alphas = new Float32Array(MAX_PARTICLES);
@@ -170,16 +99,19 @@ export class Rocket {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(MAX_PARTICLES * 3).fill(0.85), 3));
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
-
     const smokeMat = new THREE.ShaderMaterial({
       uniforms: { uTex: { value: makeSmokeTexture() }, uColor: { value: new THREE.Color(0.84, 0.85, 0.88) } },
       vertexShader: /* glsl */`
         attribute float aSize;
         attribute float aAlpha;
+        attribute vec3 aColor;
         varying float vAlpha;
+        varying vec3 vCol;
         void main() {
           vAlpha = aAlpha;
+          vCol = aColor;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = aSize * (420.0 / max(1.0, -mv.z));
           gl_Position = projectionMatrix * mv;
@@ -187,176 +119,322 @@ export class Rocket {
       `,
       fragmentShader: /* glsl */`
         uniform sampler2D uTex;
-        uniform vec3 uColor;
         varying float vAlpha;
+        varying vec3 vCol;
         void main() {
           vec4 t = texture2D(uTex, gl_PointCoord);
-          gl_FragColor = vec4(uColor, t.a * vAlpha);
+          gl_FragColor = vec4(vCol, t.a * vAlpha);
         }
       `,
-      transparent: true,
-      depthWrite: false,
+      transparent: true, depthWrite: false,
     });
     this.smokeMat = smokeMat;
     this.smokePoints = new THREE.Points(geo, smokeMat);
     this.smokePoints.frustumCulled = false;
     scene.add(this.smokePoints);
-
     this.pPos = pos;
     this.pSizes = sizes;
     this.pAlphas = alphas;
     this.parts = [];
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      this.parts.push({ life: 0, maxLife: 1, x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, s0: 1, s1: 2, a: 1 });
-    }
+    for (let i = 0; i < MAX_PARTICLES; i++) this.parts.push({ life: 0, maxLife: 1, x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, s0: 1, s1: 2, a: 1, r: 1, g: 1, b: 1 });
     this.pHead = 0;
+    this.pColor = new THREE.Color(0.84, 0.85, 0.88);
+
+    this.setType('saturn5');
   }
 
-  _spawn(x, y, z, vx, vy, vz, life, s0, s1, alpha) {
+  /** Change le véhicule (lanceur ou véhicule d'arrivée). */
+  setType(id) {
+    if (this.vehicle) {
+      this.group.remove(this.vehicle.group);
+      this.vehicle.dispose?.();
+      this.vehicle = null;
+    }
+    const v = buildVehicle(id);
+    this.vehicle = v;
+    this.typeId = id;
+    this.height = v.height;
+    this.length = Math.max(v.height, v.width);
+    this.bodyRadius = Math.max(v.width, 4) * 0.5;
+    this.group.add(v.group);
+
+    // flammes adaptées à la taille du véhicule
+    this.flame.clear();
+    const f = v.flame;
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(f.r, f.len, 24, 1, true), this.flameOuterMat);
+    outer.rotation.x = Math.PI;
+    outer.position.set(0, f.y - f.len / 2, 0);
+    this.flame.add(outer);
+    const core = new THREE.Mesh(new THREE.ConeGeometry(f.r * 0.5, f.len * 0.6, 18, 1, true), this.flameCoreMat);
+    core.rotation.x = Math.PI;
+    core.position.set(0, f.y - f.len * 0.3, 0);
+    this.flame.add(core);
+    for (const b of f.boosters || []) {
+      const bo = new THREE.Mesh(new THREE.ConeGeometry(b.r, b.len, 20, 1, true), this.flameOuterMat);
+      bo.rotation.x = Math.PI;
+      bo.position.set(b.x, f.y - b.len / 2, b.z || 0);
+      this.flame.add(bo);
+    }
+    this.flameBase = f;
+    this.flame.visible = false;
+    this.flame.scale.set(1, 1, 1);
+    this.fireLight.distance = Math.max(160, f.len * 8);
+    this.fireLight.position.y = f.y - 2;
+
+    this.plasma.scale.setScalar(v.plasma.r);
+    this.plasma.position.y = v.plasma.y;
+    this.plasma.visible = false;
+    this.plasma.material.uniforms.uAlpha.value = 0;
+    this.staged = false;
+    this.state = 'idle';
+  }
+
+  place(x, y, z, rotY = 0) {
+    this.group.position.set(x, y, z);
+    this.group.rotation.set(0, rotY, 0);
+  }
+
+  _spawn(x, y, z, vx, vy, vz, life, s0, s1, alpha, color = null) {
     const p = this.parts[this.pHead];
     this.pHead = (this.pHead + 1) % MAX_PARTICLES;
-    p.life = life;
-    p.maxLife = life;
+    p.life = life; p.maxLife = life;
     p.x = x; p.y = y; p.z = z;
     p.vx = vx; p.vy = vy; p.vz = vz;
     p.s0 = s0; p.s1 = s1; p.a = alpha;
+    if (color) { p.r = color[0]; p.g = color[1]; p.b = color[2]; } else { p.r = this.pColor.r; p.g = this.pColor.g; p.b = this.pColor.b; }
+  }
+
+  /** Étagement : sépare le 1er étage (et les boosters). */
+  stage() {
+    if (this.staged || !this.vehicle) return;
+    const v = this.vehicle;
+    const base = this.group.position;
+    const f = this.flameBase;
+    // particules de séparation
+    for (let i = 0; i < 46; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = this.bodyRadius * (0.6 + Math.random());
+      const sp = 10 + Math.random() * 22;
+      this._spawn(
+        base.x + Math.cos(a) * rr, base.y + 2 + Math.random() * 4, base.z + Math.sin(a) * rr,
+        Math.cos(a) * sp, -6 - Math.random() * 10, Math.sin(a) * sp,
+        1.6 + Math.random() * 1.6, 2.4, 10, 0.45 + Math.random() * 0.25,
+      );
+    }
+    if (v.lower) v.lower.visible = false;
+    if (v.boosters) v.boosters.visible = false;
+    if (v.upper && v.stageH) {
+      v.upper.position.y = (v.upper.position.y || 0) - v.stageH;
+    }
+    this.staged = true;
+    // une seule tuyère principale après étagement
+    const kids = this.flame.children;
+    for (let i = 0; i < kids.length; i++) {
+      if (i > 1) kids[i].visible = false;
+    }
+    this.flameBase = { ...f, r: f.r * 0.55, len: f.len * 0.55, y: f.y };
+  }
+
+  startCountdown() {
+    this.state = 'countdown';
+  }
+
+  startLiftoff() {
+    this.state = 'liftoff';
+    this.vel = 0;
+    this.flightTime = 0;
+    this.emitAcc = 0;
+  }
+
+  /** Explosion / rentrée ratée. */
+  failBurst() {
+    const b = this.group.position;
+    for (let i = 0; i < 150; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const el = Math.random() * Math.PI - Math.PI / 2;
+      const sp = 8 + Math.random() * 34;
+      const col = Math.random() < 0.5 ? [1.0, 0.55, 0.16] : [0.32, 0.3, 0.28];
+      this._spawn(
+        b.x + (Math.random() - 0.5) * 4, b.y + 2 + Math.random() * 6, b.z + (Math.random() - 0.5) * 4,
+        Math.cos(a) * Math.cos(el) * sp, Math.sin(el) * sp + 6, Math.sin(a) * Math.cos(el) * sp,
+        1.6 + Math.random() * 2.4, 4, 18 + Math.random() * 10, 0.75, col,
+      );
+    }
+    this.flame.visible = false;
+    this.plasma.visible = false;
+    this.fireLight.intensity = 0;
+    this.group.visible = false;
   }
 
   update(dt, t) {
-    this.time += dt;
-    const burning = this.state === 'liftoff' || (this.state === 'countdown' && this.burnTime > 0);
-    // Note : pendant le compte à rebours, seuls des jets de vapeur sortent (pas de feu).
-    const alt = this.group.position.y - 1.1;
+    this.time = (this.time || 0) + dt;
+    const base = this.group.position;
 
     if (this.state === 'liftoff') {
+      this.flightTime += dt;
       this.burnTime += dt;
-      this.vel += (5.5 + this.burnTime * 5.2) * dt;
-      this.group.position.y += this.vel * dt;
-      // Légère inclinaison après quelques secondes
-      const tilt = THREE.MathUtils.smoothstep(this.burnTime, 2.2, 7.5);
-      this.group.rotation.z = -tilt * 0.2;
-      this.group.rotation.x = Math.sin(this.burnTime * 0.9) * 0.02 * tilt;
-      this.group.position.x += this.vel * dt * tilt * 0.18;
+      // accélération réaliste simplifiée (≈ 2,2 g au départ, poussée qui croît)
+      const acc = 22 + this.flightTime * 7;
+      this.vel += acc * dt;
+      base.y += this.vel * dt;
+      const tilt = THREE.MathUtils.smoothstep(this.flightTime, 2.6, 5.4);
+      this.group.rotation.z = -tilt * 0.16;
+      this.group.rotation.x = Math.sin(this.flightTime * 0.9) * 0.02 * tilt;
+      base.x += this.vel * dt * tilt * 0.12;
 
-      // Flammes
       this.flame.visible = true;
       const flick = 0.85 + Math.sin(t * 47) * 0.1 + Math.sin(t * 31) * 0.08;
-      this.flame.scale.set(1 + (flick - 0.85) * 0.6, flick * (1 + Math.min(this.burnTime, 5) * 0.12), 1 + (flick - 0.85) * 0.6);
-      this.fireLight.intensity = 900 * flick;
+      this.flame.scale.set(1 + (flick - 0.85) * 0.6, flick * (1 + Math.min(this.flightTime, 4) * 0.12), 1 + (flick - 0.85) * 0.6);
+      this.fireLight.intensity = 9000 * flick * (this.bodyRadius / 5);
 
-      // Fumée : beaucoup au sol, puis traînée
-      const rate = alt < 12 ? 170 : 110;
-      this.emitAcc += dt * rate;
-      const baseY = this.group.position.y - 1.2;
+      // panache au sol (les 1,5 premières secondes) + traînée
+      const low = base.y < 70;
+      this.emitAcc += dt * (low ? 210 : 120);
       while (this.emitAcc >= 1) {
         this.emitAcc -= 1;
-        if (alt < 16) {
-          // panache au sol qui s'étale
+        if (low) {
           const a = Math.random() * Math.PI * 2;
-          const r = 0.5 + Math.random() * 1.6;
-          const sp = 5 + Math.random() * 11;
+          const r = this.bodyRadius * 0.4 + Math.random() * this.bodyRadius;
+          const sp = 8 + Math.random() * 20;
           this._spawn(
-            this.group.position.x + Math.cos(a) * r,
-            0.5 + Math.random() * 1.2,
-            this.group.position.z + Math.sin(a) * r,
-            Math.cos(a) * sp, 0.8 + Math.random() * 2.5, Math.sin(a) * sp,
-            2.2 + Math.random() * 2.2, 2.2, 11 + Math.random() * 6, 0.5 + Math.random() * 0.3,
+            base.x + Math.cos(a) * r, 1 + Math.random() * 2, base.z + Math.sin(a) * r,
+            Math.cos(a) * sp, 1 + Math.random() * 4, Math.sin(a) * sp,
+            2.4 + Math.random() * 2.6, 4, 22 + Math.random() * 12, 0.5 + Math.random() * 0.3,
           );
         }
-        // traînée sous la fusée
+        const rr = this.bodyRadius * 0.5;
         this._spawn(
-          this.group.position.x + (Math.random() - 0.5) * 1.6,
-          baseY - Math.random() * 2,
-          this.group.position.z + (Math.random() - 0.5) * 1.6,
-          (Math.random() - 0.5) * 4, -3 - Math.random() * 3, (Math.random() - 0.5) * 4,
-          1.6 + Math.random() * 1.8, 1.8, 7 + Math.random() * 5, 0.45 + Math.random() * 0.3,
+          base.x + (Math.random() - 0.5) * rr, base.y - 2 - Math.random() * 4, base.z + (Math.random() - 0.5) * rr,
+          (Math.random() - 0.5) * 5, -4 - Math.random() * 4, (Math.random() - 0.5) * 5,
+          1.8 + Math.random() * 2.0, 3, 14 + Math.random() * 8, 0.42 + Math.random() * 0.3,
         );
       }
-
-      if (this.group.position.y > 190) {
+      if (base.y > 900) {
         this.state = 'gone';
         this.flame.visible = false;
         this.fireLight.intensity = 0;
       }
     } else if (this.state === 'travel') {
-      // Voyage interplanétaire : la position est pilotée par la scène de voyage
       this.flame.visible = true;
       const flick = 0.85 + Math.sin(t * 43) * 0.1 + Math.sin(t * 29) * 0.07;
-      this.flame.scale.set(1 + (flick - 0.85) * 0.6, flick * 1.3, 1 + (flick - 0.85) * 0.6);
+      this.flame.scale.set(0.8 + (flick - 0.85) * 0.5, flick * 1.1, 0.8 + (flick - 0.85) * 0.5);
       this.fireLight.intensity = 0;
     } else if (this.state === 'landing') {
-      // Atterrissage : descente freinée par le moteur, puis contact au sol
-      this.burnTime += dt;
-      const lp = Math.min(1, this.burnTime / this.landDur);
-      const y = this.landTo + (this.landFrom - this.landTo) * Math.pow(1 - lp, 2.4);
-      this.group.position.y = y;
-      this.flame.visible = true;
-      const flick = 0.85 + Math.sin(t * 47) * 0.1 + Math.sin(t * 33) * 0.07;
-      const shrink = 0.55 + 0.45 * (1 - lp);
-      this.flame.scale.set(shrink * (1 + (flick - 0.85) * 0.6), flick * shrink * 1.15, shrink * (1 + (flick - 0.85) * 0.6));
-      this.fireLight.intensity = 260 * flick * (0.35 + 0.65 * (1 - lp));
-      const h = y - this.landTo;
-      if (h < 14 && h > 0.05 && lp > 0.2) {
-        this.emitAcc += dt * 90 * (1 - h / 14);
+      this.landT += dt;
+      const lp = Math.min(1, this.landT / this.landDur);
+      const y = this.landTo + (this.landFrom - this.landTo) * Math.pow(1 - lp, 2.3);
+      base.y = y;
+      const mode = this.landMode;
+      const entry = this.landEntry;
+      const inEntry = entry && lp < 0.46;
+
+      // plasma d'entrée atmosphérique
+      if (inEntry) {
+        this.plasma.visible = true;
+        const u = this.plasma.material.uniforms;
+        u.uTime.value = t;
+        u.uAlpha.value = 0.95 * Math.min(1, (lp / 0.08)) * Math.min(1, (0.46 - lp) / 0.12);
+        this.plasma.rotation.y = t * 0.6;
+        // étincelles / plasma qui file derrière
+        this.emitAcc += dt * 150;
         while (this.emitAcc >= 1) {
           this.emitAcc -= 1;
           const a = Math.random() * Math.PI * 2;
-          const r = 0.6 + Math.random() * 2.4;
-          const sp = 4 + Math.random() * 9;
+          const rr = this.plasma.scale.x * (0.5 + Math.random() * 0.5);
+          const col = Math.random() < 0.6 ? [1.0, 0.62, 0.22] : [1.0, 0.9, 0.7];
           this._spawn(
-            this.group.position.x + Math.cos(a) * r,
-            this.landTo + 0.4 + Math.random() * 1.0,
-            this.group.position.z + Math.sin(a) * r,
-            Math.cos(a) * sp, 0.6 + Math.random() * 2.2, Math.sin(a) * sp,
-            1.4 + Math.random() * 1.4, 1.4, 5 + Math.random() * 3, 0.32 + Math.random() * 0.22,
+            base.x + Math.cos(a) * rr, base.y + this.plasma.position.y + (Math.random() - 0.5) * rr, base.z + Math.sin(a) * rr,
+            Math.cos(a) * 4, 18 + Math.random() * 24, Math.sin(a) * 4,
+            0.55 + Math.random() * 0.6, 2.4, 7 + Math.random() * 5, 0.7, col,
           );
         }
+        this.fireLight.intensity = 2600 * (this.plasma.scale.x / 3);
+        this.flame.visible = false;
+      } else {
+        this.plasma.visible = false;
+        const chute = this.vehicle?.chute;
+        if (mode === 'aero' && chute) {
+          chute.visible = lp > 0.44;
+          this.flame.visible = false;
+          this.fireLight.intensity = 0;
+        } else {
+          // rétrofusée / aérostat : brûleur
+          this.flame.visible = lp > 0.42 || mode !== 'aero';
+          const flick = 0.85 + Math.sin(t * 47) * 0.1 + Math.sin(t * 33) * 0.07;
+          const shrink = 0.5 + 0.5 * (1 - lp);
+          this.flame.scale.set(shrink * (1 + (flick - 0.85) * 0.6), flick * shrink * 1.1, shrink * (1 + (flick - 0.85) * 0.6));
+          this.fireLight.intensity = 2200 * flick * (0.35 + 0.65 * (1 - lp)) * (this.bodyRadius / 2.5);
+          const h = y - this.landTo;
+          if (h < 22 && h > 0.05 && lp > 0.25) {
+            this.emitAcc += dt * 110 * (1 - h / 22);
+            while (this.emitAcc >= 1) {
+              this.emitAcc -= 1;
+              const a = Math.random() * Math.PI * 2;
+              const r = 1 + Math.random() * 4;
+              const sp = 6 + Math.random() * 12;
+              this._spawn(
+                base.x + Math.cos(a) * r, this.landTo + 0.5 + Math.random() * 1.2, base.z + Math.sin(a) * r,
+                Math.cos(a) * sp, 0.8 + Math.random() * 2.6, Math.sin(a) * sp,
+                1.5 + Math.random() * 1.6, 3, 11 + Math.random() * 6, 0.34 + Math.random() * 0.22,
+              );
+            }
+          }
+        }
       }
+
       if (lp >= 1) {
         this.state = 'idle';
         this.flame.visible = false;
+        this.plasma.visible = false;
         this.flame.scale.set(1, 1, 1);
         this.fireLight.intensity = 0;
-        for (let i = 0; i < 36; i++) {
+        for (let i = 0; i < 40; i++) {
           const a = Math.random() * Math.PI * 2;
-          const sp = 5 + Math.random() * 10;
-          const rr = 1.2 + Math.random() * 1.4;
+          const sp = 6 + Math.random() * 12;
+          const rr = 1.5 + Math.random() * 2.5;
           this._spawn(
-            Math.cos(a) * rr, this.landTo + 0.4 + Math.random() * 0.8, Math.sin(a) * rr,
-            Math.cos(a) * sp, 0.5 + Math.random() * 2, Math.sin(a) * sp,
-            1.4 + Math.random() * 1.4, 1.6, 6 + Math.random() * 3, 0.3 + Math.random() * 0.2,
+            base.x + Math.cos(a) * rr, this.landTo + 0.4 + Math.random() * 0.8, base.z + Math.sin(a) * rr,
+            Math.cos(a) * sp, 0.6 + Math.random() * 2.2, Math.sin(a) * sp,
+            1.5 + Math.random() * 1.6, 3, 10 + Math.random() * 5, 0.32 + Math.random() * 0.2,
           );
         }
       }
     } else if (this.state === 'countdown') {
-      // Petits jets de vapeur autour de la base
-      this.emitAcc += dt * 14;
+      // vapeur cryogénique autour du pas de tir
+      this.emitAcc += dt * 26;
       while (this.emitAcc >= 1) {
         this.emitAcc -= 1;
         const a = Math.random() * Math.PI * 2;
+        const rr = this.bodyRadius * 0.6;
         this._spawn(
-          Math.cos(a) * 1.5, 1.3 + Math.random() * 0.5, Math.sin(a) * 1.5,
-          Math.cos(a) * (1 + Math.random() * 2), 0.4 + Math.random(), Math.sin(a) * (1 + Math.random() * 2),
-          1.4 + Math.random(), 0.7, 3.2, 0.28,
+          base.x + Math.cos(a) * rr, base.y + 2 + Math.random(), base.z + Math.sin(a) * rr,
+          Math.cos(a) * (2 + Math.random() * 3), 0.6 + Math.random() * 1.5, Math.sin(a) * (2 + Math.random() * 3),
+          1.8 + Math.random() * 1.4, 1.6, 7, 0.26,
         );
       }
-      this.crackle(t);
+      this.fireLight.intensity = 0;
     } else if (this.state === 'idle') {
-      if (Math.random() < dt * 3) {
+      if (Math.random() < dt * 2 && base.y > -50) {
         const a = Math.random() * Math.PI * 2;
+        const rr = this.bodyRadius * 0.7;
         this._spawn(
-          Math.cos(a) * 1.6, 1.4, Math.sin(a) * 1.6,
-          Math.cos(a) * 1.2, 0.5, Math.sin(a) * 1.2,
-          1.8, 0.5, 2.4, 0.2,
+          base.x + Math.cos(a) * rr, base.y + 2.5, base.z + Math.sin(a) * rr,
+          Math.cos(a) * 1.6, 0.8, Math.sin(a) * 1.6,
+          2.2, 0.8, 4.5, 0.16,
         );
       }
     }
-    void burning;
 
-    // Mise à jour des particules
+    // ---------- Mise à jour des particules ----------
     const pos = this.pPos;
     const sizes = this.pSizes;
     const alphas = this.pAlphas;
+    const cols = this.smokePoints.geometry.attributes.aColor;
+    if (!cols) {
+      const arr = new Float32Array(MAX_PARTICLES * 3);
+      this.smokePoints.geometry.setAttribute('aColor', new THREE.BufferAttribute(arr, 3));
+    }
+    const cArr = this.smokePoints.geometry.attributes.aColor.array;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.parts[i];
       const i3 = i * 3;
@@ -365,15 +443,16 @@ export class Rocket {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
-        p.vx *= 1 - Math.min(1, dt * 1.2);
-        p.vz *= 1 - Math.min(1, dt * 1.2);
-        p.vy += dt * 0.5;
+        p.vx *= 1 - Math.min(1, dt * 1.1);
+        p.vz *= 1 - Math.min(1, dt * 1.1);
+        p.vy += dt * 0.4;
         const k = 1 - Math.max(0, p.life / p.maxLife);
         pos[i3] = p.x;
         pos[i3 + 1] = p.y;
         pos[i3 + 2] = p.z;
         sizes[i] = p.s0 + (p.s1 - p.s0) * k;
         alphas[i] = p.a * Math.min(1, (p.life / p.maxLife) * 2.2) * Math.min(1, k * 6);
+        cArr[i3] = p.r; cArr[i3 + 1] = p.g; cArr[i3 + 2] = p.b;
       } else {
         pos[i3 + 1] = -999;
         alphas[i] = 0;
@@ -384,25 +463,50 @@ export class Rocket {
     geo.attributes.position.needsUpdate = true;
     geo.attributes.aSize.needsUpdate = true;
     geo.attributes.aAlpha.needsUpdate = true;
+    geo.attributes.aColor.needsUpdate = true;
   }
 
-  /** Couleur de la fumée / poussière (différente sur Mars et la Lune). */
+  /** Couleur de la fumée / poussière (différente sur Mars, la Lune, Vénus...). */
   setSmokeColor(hex) {
     const c = new THREE.Color(hex);
     c.convertLinearToSRGB();
     this.smokeMat.uniforms.uColor.value.copy(c);
+    this.pColor.copy(c);
   }
 
-  /** Remet la fusée à l'état repos, posée sur le pas de tir. */
+  /** Remet le véhicule au repos. */
   reset() {
     this.state = 'idle';
     this.vel = 0;
     this.burnTime = 0;
+    this.flightTime = 0;
+    this.landT = 0;
     this.emitAcc = 0;
     this.flame.visible = false;
     this.flame.scale.set(1, 1, 1);
     this.fireLight.intensity = 0;
+    this.plasma.visible = false;
+    this.plasma.material.uniforms.uAlpha.value = 0;
     this.group.rotation.set(0, 0, 0);
+    this.group.visible = true;
+    if (this.vehicle) {
+      const v = this.vehicle;
+      if (v.lower) v.lower.visible = true;
+      if (v.boosters) v.boosters.visible = true;
+      if (v.upper && !v.chute) v.upper.position.y = 0;
+      if (v.chute) v.chute.visible = false;
+      for (const k of this.flame.children) k.visible = true;
+    }
+    this.staged = false;
+    if (this.vehicle) {
+      // restaure les flammes d'origine
+      const id = this.typeId;
+      const pos = this.group.position.clone();
+      const rot = this.group.rotation.y;
+      this.setType(id);
+      this.group.position.copy(pos);
+      this.group.rotation.set(0, rot, 0);
+    }
     for (const p of this.parts) p.life = 0;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.pPos[i * 3 + 1] = -999;
@@ -415,23 +519,24 @@ export class Rocket {
     geo.attributes.aAlpha.needsUpdate = true;
   }
 
-  /** Démarre une descente motorée de fromY jusqu'à toY. */
-  startLanding(fromY, toY, dur = 5) {
+  /**
+   * Démarre la descente / l'entrée.
+   * @param {object} o { mode: 'retro'|'aero'|'aerostat', fromY, toY, dur, entry: bool, x, z }
+   */
+  startLanding({ mode = 'retro', fromY = 60, toY = 0.3, dur = 5, entry = false, x = 0, z = 0 } = {}) {
     this.state = 'landing';
-    this.burnTime = 0;
+    this.landT = 0;
     this.landDur = dur;
     this.landFrom = fromY;
     this.landTo = toY;
+    this.landMode = mode;
+    this.landEntry = entry;
     this.vel = 0;
     this.emitAcc = 0;
+    this.group.visible = true;
     this.group.rotation.set(0, 0, 0);
-    this.group.position.set(0, fromY, 0);
-    this.flame.visible = true;
-  }
-
-  /** Petites étincelles / vibrations pendant le compte à rebours (sans feu). */
-  crackle(t) {
-    this.fireLight.intensity = 0;
-    void t;
+    this.group.position.set(x, fromY, z);
+    this.flame.visible = false;
+    this.plasma.visible = false;
   }
 }
