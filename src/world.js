@@ -166,7 +166,7 @@ export function createWorld(scene, renderer, bodyId = 'earth') {
 
   const colliders = [];
   let setTowerArm = () => {};
-  const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const aniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 
   // ---------- Ciel, astres, lumière ----------
   const sky = buildSky(renderer, body, root);
