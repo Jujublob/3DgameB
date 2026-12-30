@@ -60,6 +60,14 @@ let camPitch = 0.3;
 let camDist = 7.5;
 let camShake = 0;
 const camLook = new THREE.Vector3(0, 6, 0);
+let firstPerson = false; // vue depuis la tête du personnage
+let mouseLocked = false; // souris captive (Pointer Lock)
+const FP_PITCH_MIN = -1.05; // en vue tête, on peut regarder vers le haut
+function clampPitch() {
+  camPitch = firstPerson
+    ? THREE.MathUtils.clamp(camPitch, FP_PITCH_MIN, 1.15)
+    : THREE.MathUtils.clamp(camPitch, 0.02, 1.15);
+}
 
 // ---------------------------------------------------------------- DOM
 const el = {
@@ -102,7 +110,17 @@ const el = {
   failReason: document.getElementById('fail-reason'),
   failBtn: document.getElementById('fail-btn'),
   soundBtn: document.getElementById('sound-btn'),
+  hint: document.getElementById('hint'),
 };
+
+function updateHint() {
+  if (!el.hint) return;
+  const mode = firstPerson ? 'Vue tête (<b>V</b> : vue 3e personne)' : 'Vue 3e personne (<b>V</b> : vue tête)';
+  const mouse = mouseLocked ? '<b>Souris captive</b> (Échap pour libérer)' : 'clic sur l’écran : capturer la souris';
+  el.hint.innerHTML =
+    `<b>ZQSD / WASD</b> ou flèches : bouger · <b>Maj</b> : courir · <b>Espace</b> : sauter<br />` +
+    `${mode} · ${mouse} · Molette : zoom · <b>E</b> : pupitre · <b>M</b> : carte`;
+}
 
 let toastTimer = 0;
 function toast(msg, ms = 3000) {
@@ -301,6 +319,12 @@ window.addEventListener('keydown', (e) => {
       tryInteract();
       return;
     }
+    if (e.code === 'KeyV' && !['countdown', 'liftoff', 'travel', 'landing'].includes(state.phase)) {
+      firstPerson = !firstPerson;
+      clampPitch();
+      updateHint();
+      return;
+    }
   }
   keys.add(e.code);
 });
@@ -311,13 +335,14 @@ let dragging = false;
 let lastX = 0;
 let lastY = 0;
 canvas.addEventListener('pointerdown', (e) => {
+  if (mouseLocked) return;
   dragging = true;
   lastX = e.clientX;
   lastY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging || !state.started) return;
+  if (mouseLocked || !dragging || !state.started) return;
   camYaw -= (e.clientX - lastX) * 0.0052;
   camPitch = THREE.MathUtils.clamp(camPitch + (e.clientY - lastY) * 0.004, 0.02, 1.15);
   lastX = e.clientX;
@@ -326,6 +351,24 @@ canvas.addEventListener('pointermove', (e) => {
 const endDrag = () => { dragging = false; };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
+
+// Souris captive : un clic sur l'écran capture la souris, qui pilote alors la caméra
+// sans glisser. Échap libère la souris.
+canvas.addEventListener('click', () => {
+  if (!state.started || state.phase !== 'explore') return;
+  if (document.pointerLockElement === canvas) return;
+  if (canvas.requestPointerLock) canvas.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  mouseLocked = document.pointerLockElement === canvas;
+  updateHint();
+});
+document.addEventListener('mousemove', (e) => {
+  if (!mouseLocked || !state.started) return;
+  camYaw -= e.movementX * 0.0022;
+  camPitch += e.movementY * 0.0022;
+  clampPitch();
+});
 canvas.addEventListener('wheel', (e) => {
   if (!state.started) return;
   camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.008, 4, 16);
@@ -347,6 +390,7 @@ el.soundBtn.addEventListener('click', () => {
 // ---------------------------------------------------------------- Carte du système solaire
 function openMap() {
   if (state.phase !== 'explore') return;
+  if (document.exitPointerLock) document.exitPointerLock();
   state.phase = 'map';
   keys.clear();
   buildMap();
@@ -409,6 +453,7 @@ function tryInteract() {
 
 // ---------------------------------------------------------------- Préparation de mission
 function openPrep() {
+  if (document.exitPointerLock) document.exitPointerLock();
   state.phase = 'prep';
   keys.clear();
   state.rocketId = null;
@@ -581,6 +626,7 @@ function startGame() {
   sound.setWorld(state.bodyId);
   sound.ui();
   updateHUD();
+  updateHint();
   toast('Terre : 3 pas de tir (A, B, C) et 6 combinaisons. Ouvre la carte (M) ou utilise le pupitre (E).', 4600);
 }
 
@@ -883,6 +929,19 @@ function updateCamera(dt, t) {
     return;
   }
 
+  if (firstPerson) {
+    // Vue depuis la tête du personnage (yeux à 1,6 m du sol)
+    const eye = new THREE.Vector3(pos.x, pos.y + 1.6, pos.z);
+    const cp = Math.cos(camPitch);
+    const sp = Math.sin(camPitch);
+    camera.position.copy(eye);
+    camLook.set(eye.x - Math.sin(camYaw) * cp, eye.y - sp, eye.z - Math.cos(camYaw) * cp);
+    camera.lookAt(camLook);
+    player.group.visible = false;
+    return;
+  }
+  player.group.visible = true;
+
   // Caméra 3e personne
   const tx = pos.x;
   const ty = pos.y + 1.55;
@@ -1072,6 +1131,13 @@ window.__game = {
     if (pitch !== undefined) camPitch = pitch;
     if (dist !== undefined) camDist = dist;
   },
+  toggleView() {
+    firstPerson = !firstPerson;
+    clampPitch();
+    updateHint();
+  },
+  get firstPerson() { return firstPerson; },
+  get mouseLocked() { return mouseLocked; },
   get world() { return world; },
 };
 
