@@ -178,7 +178,7 @@ export function createWorld(scene, renderer, bodyId = 'earth') {
   const sun = new THREE.DirectionalLight(body.sunColor, body.sunIntensity);
   sun.position.copy(sky.sunDir).multiplyScalar(110);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(1024, 1024);
   const ext = body.station ? 34 : bodyId === 'earth' ? 112 : 50;
   sun.shadow.camera.near = 10;
   sun.shadow.camera.far = 320;
@@ -206,7 +206,7 @@ export function createWorld(scene, renderer, bodyId = 'earth') {
     // Sol « infini » : une tuile de 240 m suit le joueur (grille de 1,5 m).
     // On peut marcher sans limite : aucun mur invisible, le relief continue.
     const SIZE = 240;
-    const SEG = 160;
+    const SEG = 128;
     const groundGeo = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
     groundGeo.rotateX(-Math.PI / 2);
     const gp = groundGeo.attributes.position;
@@ -470,7 +470,10 @@ export function createWorld(scene, renderer, bodyId = 'earth') {
 
 
   // ---------- Pupitre de navigation ----------
-  const consolePos = new THREE.Vector3(10, height(10, 30), 30);
+  // sur les stations aériennes, le pupitre est posé sur la plateforme (sinon il serait hors de la rambarde)
+  const consolePos = body.station
+    ? new THREE.Vector3(6, height(6, 10), 10)
+    : new THREE.Vector3(10, height(10, 30), 30);
   const consoleGroup = new THREE.Group();
   consoleGroup.position.copy(consolePos);
   consoleGroup.rotation.y = Math.atan2(-consolePos.x, -consolePos.z);
