@@ -1,42 +1,29 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-
-function mat(color, opts = {}) {
-  return new THREE.MeshStandardMaterial({ color, roughness: 0.62, metalness: 0.05, ...opts });
-}
+import { SUITS } from './missions.js';
 
 /**
- * Personnage stylisé (astronaute) avec animation procédurale :
- * repos, marche, course, saut, salut (wave) et cri de joie (cheer).
+ * Astronaute réaliste en combinaison spatiale (1 unité = 1 mètre, ~1,8 m).
+ * La combinaison est choisie parmi SUITS : la couleur, la visière et le sac
+ * à dos changent selon l'astre (A7L doré, Z-2 Mars, cryo, Vénus...).
  * Le personnage regarde vers +Z local.
+ * Animation procédurale : repos, marche, course, saut, salut (wave), joie (cheer).
  */
 export class Character {
-  constructor({
-    suit = 0xf26b1d,
-    pants = 0x28324a,
-    skin = 0xf1c27d,
-    hair = 0x3a2a1a,
-    accent = 0xffd166,
-    boots = 0x1d2433,
-    scale = 1,
-  } = {}) {
+  constructor({ suitId = 'emu', scale = 0.95 } = {}) {
     this.group = new THREE.Group();
     this.rig = new THREE.Group();
     this.group.add(this.rig);
     this.group.scale.setScalar(scale);
 
-    const suitMat = mat(suit, { roughness: 0.55 });
-    const pantsMat = mat(pants, { roughness: 0.7 });
-    const skinMat = mat(skin, { roughness: 0.72 });
-    const hairMat = mat(hair, { roughness: 0.8 });
-    const accentMat = mat(accent, { roughness: 0.5 });
-    const bootMat = mat(boots, { roughness: 0.6 });
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0x0e1826, roughness: 0.08, metalness: 0.85,
-    });
-    const badgeMat = new THREE.MeshStandardMaterial({
-      color: 0x9fe9ff, emissive: 0x2bb7e6, emissiveIntensity: 0.8, roughness: 0.3,
-    });
+    this.suitMat = new THREE.MeshStandardMaterial({ color: 0xf1f3f5, roughness: 0.58, metalness: 0.08 });
+    this.trimMat = new THREE.MeshStandardMaterial({ color: 0xd93b2b, roughness: 0.5, metalness: 0.2 });
+    this.packMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.5, metalness: 0.35 });
+    this.bootMat = new THREE.MeshStandardMaterial({ color: 0x2b3038, roughness: 0.65, metalness: 0.15 });
+    this.hoseMat = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.45, metalness: 0.5 });
+    this.visorMat = new THREE.MeshStandardMaterial({ color: 0x0e1c30, roughness: 0.06, metalness: 0.92, envMapIntensity: 1.5 });
+    this.lampMat = new THREE.MeshStandardMaterial({ color: 0xfff6e0, emissive: 0xfff0c8, emissiveIntensity: 0.9, roughness: 0.3 });
+    this.badgeMat = new THREE.MeshStandardMaterial({ color: 0x9fe9ff, emissive: 0x2bb7e6, emissiveIntensity: 0.8, roughness: 0.3 });
 
     // --- Hanches ---
     const hips = new THREE.Group();
@@ -44,79 +31,122 @@ export class Character {
     this.rig.add(hips);
     this.hips = hips;
 
-    const pelvis = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.24, 0.32, 4, 0.1), pantsMat);
-    pelvis.position.y = -0.04;
+    const pelvis = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.22, 0.29, 4, 0.1), this.suitMat);
+    pelvis.position.y = -0.03;
     hips.add(pelvis);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.035, 8, 24), this.trimMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.position.y = 0.06;
+    belt.scale.set(1, 0.82, 0.72);
+    hips.add(belt);
 
-    // --- Torse ---
-    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.64, 0.64, 0.42, 5, 0.16), suitMat);
+    // --- Torse (combinaison gonflée) ---
+    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.58, 0.38, 6, 0.17), this.suitMat);
     torso.position.y = 0.34;
     hips.add(torso);
+    // module de contrôle sur la poitrine
+    const chest = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.2, 0.1, 3, 0.04), this.packMat);
+    chest.position.set(0, 0.4, 0.2);
+    hips.add(chest);
+    const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.02, 14), this.badgeMat);
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(-0.07, 0.41, 0.253);
+    hips.add(dial);
+    const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.025, 10), this.trimMat);
+    btn.rotation.x = Math.PI / 2;
+    btn.position.set(0.08, 0.42, 0.253);
+    hips.add(btn);
+    // tuyaux de liaison vers le sac
+    for (const sx of [-1, 1]) {
+      const hose = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.022, 8, 16, Math.PI * 0.85), this.hoseMat);
+      hose.position.set(sx * 0.2, 0.47, 0.02);
+      hose.rotation.set(0.2, Math.PI / 2, sx * 0.5);
+      hips.add(hose);
+    }
 
-    const badge = new THREE.Mesh(new THREE.CircleGeometry(0.085, 20), badgeMat);
-    badge.position.set(0.16, 0.46, 0.215);
-    hips.add(badge);
-
-    // Sac à dos
-    const pack = new THREE.Mesh(new RoundedBoxGeometry(0.44, 0.48, 0.24, 4, 0.09), accentMat);
-    pack.position.set(0, 0.36, -0.32);
+    // Sac à dos PLSS
+    const pack = new THREE.Mesh(new RoundedBoxGeometry(0.46, 0.56, 0.25, 4, 0.09), this.packMat);
+    pack.position.set(0, 0.36, -0.3);
     hips.add(pack);
-    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.4, 12), bootMat);
-    tank.position.set(0.14, 0.62, -0.3);
-    hips.add(tank);
-    const tank2 = tank.clone();
-    tank2.position.x = -0.14;
-    hips.add(tank2);
+    const vent = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.1, 0.05, 2, 0.02), this.hoseMat);
+    vent.position.set(0, 0.14, -0.43);
+    hips.add(vent);
+    for (const sx of [-1, 1]) {
+      const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.3, 4, 10), this.bootMat);
+      tank.position.set(sx * 0.15, 0.42, -0.445);
+      hips.add(tank);
+    }
+    // éclairage de casque / antenne
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 6), this.hoseMat);
+    antenna.position.set(0.18, 0.75, -0.32);
+    hips.add(antenna);
 
-    // Col
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.1, 16), accentMat);
-    collar.position.y = 0.68;
+    // collier de casque
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.04, 10, 26), this.trimMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 0.66;
     hips.add(collar);
 
-    // --- Tête ---
+    // --- Casque sphérique ---
     const head = new THREE.Group();
-    head.position.y = 0.72;
+    head.position.y = 0.69;
     hips.add(head);
     this.head = head;
 
-    const skull = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.46, 0.46, 5, 0.17), skinMat);
-    skull.position.y = 0.25;
-    head.add(skull);
-
-    const visor = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.16, 0.1, 4, 0.04), visorMat);
-    visor.position.set(0, 0.29, 0.2);
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.235, 28, 20), this.suitMat);
+    shell.position.y = 0.25;
+    shell.scale.set(1, 1.02, 1.04);
+    head.add(shell);
+    // visière bombée orientée vers +Z
+    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.205, 28, 18), this.visorMat);
+    visor.position.set(0, 0.27, 0.1);
+    visor.scale.set(1.04, 0.82, 0.62);
     head.add(visor);
-
-    const cap = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.2, 0.5, 5, 0.09), hairMat);
-    cap.position.y = 0.48;
-    head.add(cap);
-    const brim = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.06, 0.2, 3, 0.03), hairMat);
-    brim.position.set(0, 0.43, 0.3);
-    head.add(brim);
+    // cadre de visière
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.018, 8, 28), this.trimMat);
+    rim.position.set(0, 0.27, 0.115);
+    rim.scale.set(1.1, 0.88, 1);
+    head.add(rim);
+    // lampe frontale (côté droit du casque)
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.06, 14), this.lampMat);
+    lamp.rotation.x = Math.PI / 2;
+    lamp.position.set(0.19, 0.4, 0.1);
+    head.add(lamp);
 
     // --- Bras ---
     const makeArm = (side) => {
       const shoulder = new THREE.Group();
-      shoulder.position.set(0.37 * side, 0.55, 0);
-      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.105, 0.22, 6, 12), suitMat);
-      upper.position.y = -0.16;
+      shoulder.position.set(0.33 * side, 0.54, 0);
+      const bearing = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 14), this.suitMat);
+      bearing.scale.set(1, 0.95, 1);
+      shoulder.add(bearing);
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.022, 8, 20), this.trimMat);
+      stripe.rotation.y = Math.PI / 2;
+      stripe.position.y = -0.06;
+      shoulder.add(stripe);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.2, 5, 14), this.suitMat);
+      upper.position.y = -0.18;
       shoulder.add(upper);
-      const pad = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), accentMat);
-      pad.scale.set(1, 0.85, 1);
-      shoulder.add(pad);
 
       const elbow = new THREE.Group();
-      elbow.position.y = -0.33;
+      elbow.position.y = -0.35;
       shoulder.add(elbow);
-      const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.2, 6, 12), suitMat);
+      const joint = new THREE.Mesh(new THREE.SphereGeometry(0.092, 16, 12), this.packMat);
+      elbow.add(joint);
+      const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.086, 0.18, 5, 14), this.suitMat);
       fore.position.y = -0.15;
       elbow.add(fore);
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 12), accentMat);
-      cuff.position.y = -0.26;
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.102, 0.07, 16), this.trimMat);
+      cuff.position.y = -0.265;
       elbow.add(cuff);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), bootMat);
-      hand.position.y = -0.34;
-      elbow.add(hand);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.092, 16, 12), this.bootMat);
+      glove.position.y = -0.345;
+      glove.scale.set(0.95, 1.12, 0.92);
+      elbow.add(glove);
+      const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.05, 3, 8), this.bootMat);
+      thumb.position.set(-0.07 * side, -0.33, 0.05);
+      thumb.rotation.z = side * 0.7;
+      elbow.add(thumb);
 
       hips.add(shoulder);
       return { shoulder, elbow };
@@ -127,23 +157,32 @@ export class Character {
     // --- Jambes ---
     const makeLeg = (side) => {
       const hip = new THREE.Group();
-      hip.position.set(0.17 * side, -0.06, 0);
-      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.26, 6, 12), pantsMat);
-      thigh.position.y = -0.21;
+      hip.position.set(0.155 * side, -0.07, 0);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 12), this.suitMat);
+      hip.add(ball);
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.112, 0.24, 5, 14), this.suitMat);
+      thigh.position.y = -0.22;
       hip.add(thigh);
 
       const knee = new THREE.Group();
       knee.position.y = -0.43;
       hip.add(knee);
-      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.115, 0.26, 6, 12), pantsMat);
-      shin.position.y = -0.21;
+      const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), this.packMat);
+      knee.add(kneeJoint);
+      const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.098, 0.23, 5, 14), this.suitMat);
+      shin.position.y = -0.2;
       knee.add(shin);
-      const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.13, 14, 10), accentMat);
-      kneePad.scale.set(1, 0.8, 1);
-      knee.add(kneePad);
-      const foot = new THREE.Mesh(new RoundedBoxGeometry(0.26, 0.16, 0.42, 4, 0.07), bootMat);
-      foot.position.set(0, -0.42, 0.08);
-      knee.add(foot);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.098, 0.022, 8, 18), this.trimMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = -0.09;
+      knee.add(ring);
+      // botte lunaire
+      const boot = new THREE.Mesh(new RoundedBoxGeometry(0.23, 0.16, 0.4, 4, 0.07), this.bootMat);
+      boot.position.set(0, -0.4, 0.07);
+      knee.add(boot);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.235, 0.035, 0.41), this.hoseMat);
+      sole.position.set(0, -0.475, 0.07);
+      knee.add(sole);
 
       hips.add(hip);
       return { hip, knee };
@@ -151,16 +190,14 @@ export class Character {
     const legR = makeLeg(1);
     const legL = makeLeg(-1);
 
-    this.parts = {
-      armR, armL, legR, legL,
-    };
+    this.parts = { armR, armL, legR, legL };
 
     this.phase = 0;
     this.cur = {
       hipsY: 0.98, rigX: 0, rigZ: 0, rigYaw: 0,
       hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
-      shLx: 0, shRx: 0, shLz: -0.08, shRz: 0.08,
-      elL: -0.12, elR: -0.12,
+      shLx: 0, shRx: 0, shLz: -0.1, shRz: 0.1,
+      elL: -0.16, elR: -0.16,
       headX: 0, headY: 0,
     };
     this._target = { ...this.cur };
@@ -171,6 +208,24 @@ export class Character {
         o.receiveShadow = true;
       }
     });
+
+    this.setSuit(suitId);
+  }
+
+  /** Applique la combinaison (couleurs, visière, sac). */
+  setSuit(id) {
+    const s = SUITS[id] || SUITS.emu;
+    const c = s.colors;
+    this.suitId = s.id;
+    this.suitMat.color.setHex(c.suit);
+    this.trimMat.color.setHex(c.trim);
+    this.packMat.color.setHex(c.pack);
+    this.visorMat.color.setHex(c.visor);
+    this.visorMat.metalness = c.visorMetal;
+    this.hoseMat.color.setHex(c.hose);
+    // combinaison lourde (Vénus) : reflets et métal plus marqués
+    this.suitMat.metalness = s.id === 'venus' || s.id === 'mercury' ? 0.55 : 0.08;
+    this.suitMat.roughness = s.id === 'venus' || s.id === 'mercury' ? 0.32 : 0.58;
   }
 
   /**
@@ -189,10 +244,9 @@ export class Character {
     const c = Math.cos(this.phase);
     const idle = Math.sin(time * 2.1);
 
-    // Base : repos ou marche/course
     T.hipsY = moving
       ? 0.98 + Math.abs(Math.sin(this.phase)) * 0.055 * amp - 0.02 * run
-      : 0.98 + idle * 0.014;
+      : 0.98 + idle * 0.012;
     T.rigX = moving ? 0.05 * amp + 0.1 * run : 0.015 + idle * 0.012;
     T.rigZ = moving ? Math.sin(this.phase) * 0.035 * amp : 0;
     T.rigYaw = moving ? -s * 0.09 * amp : 0;
@@ -204,18 +258,16 @@ export class Character {
 
     T.shLx = moving ? -s * (0.6 + 0.4 * run) * amp : idle * 0.035;
     T.shRx = moving ? s * (0.6 + 0.4 * run) * amp : -idle * 0.035;
-    T.shLz = -(0.09 + 0.1 * run) - (moving ? 0.06 * amp : 0.02 + idle * 0.015);
-    T.shRz = (0.09 + 0.1 * run) + (moving ? 0.06 * amp : 0.02 + idle * 0.015);
-    T.elL = moving ? -(0.3 + 0.8 * run) - 0.12 * Math.max(0, -s) * amp : -0.14 + idle * 0.03;
-    T.elR = moving ? -(0.3 + 0.8 * run) - 0.12 * Math.max(0, s) * amp : -0.14 - idle * 0.03;
+    T.shLz = -(0.1 + 0.1 * run) - (moving ? 0.06 * amp : 0.02 + idle * 0.015);
+    T.shRz = (0.1 + 0.1 * run) + (moving ? 0.06 * amp : 0.02 + idle * 0.015);
+    T.elL = moving ? -(0.3 + 0.8 * run) - 0.12 * Math.max(0, -s) * amp : -0.16 + idle * 0.03;
+    T.elR = moving ? -(0.3 + 0.8 * run) - 0.12 * Math.max(0, s) * amp : -0.16 - idle * 0.03;
 
     T.headX = moving ? -0.06 * amp - 0.05 * run : Math.sin(time * 0.9) * 0.05;
     T.headY = moving ? Math.sin(time * 1.3) * 0.06 : Math.sin(time * 0.6) * 0.18;
 
-    // Saut / chute
     if (!grounded) {
-      const up = speed > 0 ? 1 : 1;
-      T.hipL = 0.55 * up;
+      T.hipL = 0.55;
       T.kneeL = -1.05;
       T.hipR = -0.25;
       T.kneeR = -0.5;
@@ -229,7 +281,6 @@ export class Character {
       T.headX = -0.1;
     }
 
-    // Salut (bras droit levé qui fait coucou)
     if (wave > 0.001) {
       const w = wave;
       const wv = Math.sin(time * 7.5);
@@ -240,7 +291,6 @@ export class Character {
       T.rigZ = THREE.MathUtils.lerp(T.rigZ, -0.05, w);
     }
 
-    // Joie / encouragement (deux bras en l'air, petits sauts)
     if (cheer > 0.001) {
       const ch = cheer;
       const hop = Math.abs(Math.sin(time * 7));
@@ -258,7 +308,6 @@ export class Character {
       T.headX = THREE.MathUtils.lerp(T.headX, -0.22, ch);
     }
 
-    // Lissage
     const k = 1 - Math.exp(-dt * 14);
     const C = this.cur;
     for (const key in C) C[key] += (T[key] - C[key]) * k;
