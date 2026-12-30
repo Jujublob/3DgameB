@@ -360,4 +360,27 @@ export class Sound {
     }
     this.travelNodes = null;
   }
+
+  /** Séparation d'étage : détonation sourde et souffle. */
+  staging() {
+    if (!this.ready) return;
+    this._burst({ dur: 0.7, freq: 240, type: 'bandpass', q: 0.8, vol: 0.3, rate: 0.6 });
+    this._tone({ freq: 96, to: 48, dur: 0.5, type: 'triangle', vol: 0.16 });
+  }
+
+  /** Explosion / rentrée ratée. */
+  boom() {
+    if (!this.ready) return;
+    this._burst({ dur: 1.3, freq: 130, type: 'lowpass', q: 0.6, vol: 0.5, rate: 0.4 });
+    this._tone({ freq: 72, to: 24, dur: 1.1, type: 'sawtooth', vol: 0.28 });
+  }
+
+  /** Alerte combinaison (bips d'alarme). */
+  alarm() {
+    if (!this.ready) return;
+    for (let i = 0; i < 4; i++) {
+      this._tone({ freq: 880, dur: 0.11, type: 'square', vol: 0.1, delay: i * 0.24 });
+      this._tone({ freq: 620, dur: 0.11, type: 'square', vol: 0.1, delay: i * 0.24 + 0.12 });
+    }
+  }
 }

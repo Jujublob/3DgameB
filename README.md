@@ -1,115 +1,86 @@
-# 3DgameB
+# Mission Système solaire — 3DgameB
 
-Un jeu 3D d'exploration dans le navigateur : **Mission Système solaire**.
+Jeu d'exploration 3D dans le système solaire (Three.js 0.170, sans build).
+Explore librement 10 mondes : Mercure, Vénus, Terre, Lune, Mars, Jupiter, Saturne,
+Uranus, Neptune et Pluton.
 
-## Le jeu
+## Lancer
 
-- **Explore les 10 astres** : Mercure, Vénus, la Terre, la Lune, Mars, Jupiter, Saturne, Uranus, Neptune et Pluton.
-  Il n'y a rien à ramasser : le but est d'explorer.
-- **Carte du système solaire** (touche `M` ou pupitre `E`) : choisis ta destination.
-  La distance affichée est calculée avec les positions orbitales réelles à la date du jour.
-- **Voyage interplanétaire** : compte à rebours, décollage, vol vers l'astre (taille relative réelle),
-  atterrissage motoré. Le panneau indique distance réelle, vitesse de croisière, durée réelle et durée du vol.
-- **Fiche astre** : diamètre, gravité, distance au Soleil, jour, année, température,
-  luminosité (W/m² et × Terre), pression, atmosphère, vitesse orbitale, reliefs réels.
-- **Sons procéduraux** : ambiance propre à chaque astre (vent, poussière, silence spatial, gaz des géantes),
-  pas sur chaque sol, saut, atterrissage, réacteur, voyage, interface. Bouton 🔊 pour couper le son.
-
-## Rendu
-
-- **Bruit procédural** (value noise, fbm, ridged, Worley) pour les reliefs, les nuages et les textures.
-- **Cartes de relief** (normales), **rugosité** et **occlusion ambiante** générées pour chaque sol.
-- **Ciel HDRI procédural** : carte d'environnement calculée depuis le ciel de chaque astre (PMREM).
-- **Ombres douces** (PCF soft, rayon 3,5).
-- **Réflexion planaire** : lac de la Terre (miroir Reflector + vagues + transparence).
-- **Translucidité** : eau, atmosphères des planètes, brume et couches de nuages des géantes, anneaux.
-- **Particules** : poussière, sable, brume d'acide, neige de méthane, traînées de vitesse en vol.
-- **Lumière volumétrique** : rayons du soleil par diffusion radiale à l'écran.
-- **Flou de mouvement** : AfterimagePass (plus fort au décollage et pendant le voyage).
-- **Étalonnage** : exposition, contraste, saturation, balance chaude/froide, virage des ombres, vignettage, grain.
-
-## Les astres et leurs mesures réelles
-
-| Astre | Diamètre | Gravité | Distance au Soleil | Jour | Température | Luminosité | Pression |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Mercure | 4 879 km | 3,70 m/s² | 57,9 M km | 58,6 j | −173 à +427 °C | 9 083 W/m² (6,7 ×) | ≈ 0 |
-| Vénus | 12 104 km | 8,87 m/s² | 108,2 M km | 243 j | 464 °C | 2 601 W/m² (1,9 ×) | 92 bar |
-| Terre | 12 742 km | 9,81 m/s² | 149,6 M km | 23 h 56 min | 15 °C | 1 361 W/m² | 1,01 bar |
-| Lune | 3 474 km | 1,62 m/s² | 384 400 km de la Terre | 27,3 j | −173 à +127 °C | 1 361 W/m² | ≈ 0 |
-| Mars | 6 779 km | 3,71 m/s² | 227,9 M km | 24 h 37 min | −63 °C | 590 W/m² (0,43 ×) | 6,1 mbar |
-| Jupiter | 139 820 km | 24,79 m/s² | 778,5 M km | 9 h 56 min | −108 °C | 50 W/m² (0,037 ×) | 1 bar |
-| Saturne | 116 460 km | 10,44 m/s² | 1,43 Md km | 10 h 42 min | −139 °C | 15 W/m² (0,011 ×) | 1 bar |
-| Uranus | 50 724 km | 8,87 m/s² | 2,87 Md km | 17 h 14 min | −195 °C | 3,7 W/m² (0,0027 ×) | 1 bar |
-| Neptune | 49 244 km | 11,15 m/s² | 4,50 Md km | 16 h 06 min | −201 °C | 1,5 W/m² (0,0011 ×) | 1 bar |
-| Pluton | 2 377 km | 0,62 m/s² | 5,91 Md km | 6,39 j | −229 °C | 0,9 W/m² (0,00065 ×) | 1 Pa |
-
-La gravité change la physique : plus elle est faible, plus le saut est long et flottant.
-Le saut suit la formule réelle `v = racine(2 × g × h)`.
-
-### Paysages
-
-- **Terre** : prairies, collines, lac avec réflexion, arbres, tour de lancement, PNJ.
-- **Lune** : régolithe, cratères, drapeau, antenne, module lunaire, la Terre dans le ciel.
-- **Mercure** : croûte très cratérisée, bassin Caloris, falaises, sonde posée, Soleil 2,6 × plus grand.
-- **Vénus** : brume orange épaisse, dômes volcaniques plats, basaltes, atterrisseur, Soleil voilé.
-- **Mars** : dunes, cratères, canyon type Valles Marineris, volcan type Olympus Mons, dômes, rover, Phobos et Deimos.
-- **Jupiter, Saturne, Uranus, Neptune** : station dérivante au-dessus d'une mer de nuages, lunes visibles
-  (Io, Europe, Ganymède, Callisto ; Titan et Encelade ; Titania et Obéron ; Triton), anneaux dans le ciel de Saturne et d'Uranus.
-- **Pluton** : plaine d'azote gelé en cellules, montagnes de glace d'eau, sonde, Charon dans le ciel.
-
-Les géantes n'ont pas de sol : on explore depuis une station flottante au sommet des nuages.
-
-## Contrôles
-
-| Action | Touche |
-| --- | --- |
-| Se déplacer | `ZQSD` / `WASD` ou flèches |
-| Courir | `Maj` |
-| Sauter | `Espace` |
-| Regarder autour | glisser la souris |
-| Zoom | molette |
-| Pupitre de navigation | `E` (à côté du pupitre) |
-| Carte du système solaire | `M` |
-| Couper / activer le son | bouton 🔊 |
-
-## Lancer le jeu
-
-Le jeu n'a pas de build. Sers simplement le dossier avec un serveur statique :
+Sers le dossier avec un serveur statique, puis ouvre `index.html` :
 
 ```bash
 python3 -m http.server 8080
 ```
 
-Puis ouvre `http://localhost:8080` dans un navigateur récent (WebGL 2).
-Three.js est chargé depuis un CDN, donc une connexion Internet est nécessaire.
+Commandes : `ZQSD` / `WASD` pour marcher, `Maj` pour courir, `Espace` pour sauter,
+souris pour la caméra, molette pour le zoom, `E` pour le pupitre, `M` pour la carte.
 
-## Structure
+## Exploration
 
-```
-index.html        page + HUD + fiche astre + carte + panneau de voyage
-style.css         interface
-src/main.js       boucle de jeu, joueur, caméra, carte, voyage, post-traitement
-src/planets.js    mesures réelles des 10 astres, positions orbitales, distances
-src/bodies.js     reliefs, ciels, ambiances, étalonnage, particules par astre
-src/noise.js      bruit procédural (value, fbm, ridged, Worley)
-src/surface.js    textures procédurales : albédo, normales, rugosité, occlusion
-src/space.js      textures des planètes, anneaux, nuages, étoiles, halos
-src/world.js      sol, pas de tir, plateforme, pupitre, lac, décors, particules
-src/travel.js     scène de voyage interplanétaire (taille relative réelle, anneaux, traînées)
-src/postfx.js     lumière volumétrique, flou de mouvement, étalonnage
-src/particles.js  particules d'atmosphère
-src/sound.js      sons procéduraux (WebAudio)
-src/character.js  personnage stylisé + animations procédurales
-src/rocket.js     fusée, flammes, fumée, décollage, atterrissage
-```
+- Aucun cristal : le but est d'explorer.
+- **Aucun mur invisible** sur les planètes : le sol est une tuile de 240 m qui suit
+  le joueur, le relief continue à l'infini.
+- Sur les géantes (Jupiter, Saturne, Uranus, Neptune) il n'y a pas de sol : on explore
+  une station aérostat posée sur le sommet des nuages (niveau 1 bar).
+- Gravité, saut, luminosité, températures et pressions sont les valeurs réelles.
+- Fiche astre à droite : diamètre, gravité, distance au Soleil, jour, année, température,
+  luminosité (W/m²), pression, atmosphère, vitesse orbitale, reliefs.
 
-## Limites connues
+## Mission : lanceur + combinaison
 
-- Les distances entre astres sont approchées (orbites circulaires, positions moyennes).
-- L'exposition et l'intensité des lumières sont ajustées pour rester lisibles ; la luminosité réelle est affichée dans la fiche.
-- Les tailles des planètes en vol sont réelles mais compressées pour tenir à l'écran.
-- Non testé : mobile tactile.
+Ouvre la carte (`M` ou pupitre `E`), choisis une destination, puis prépare la mission.
+Tu choisis un **lanceur** et une **combinaison spatiale**. Tu es responsable de tes choix :
+un mauvais choix fait échouer la mission.
 
-## Licence
+### Lanceurs (3 pas de tir sur Terre : A, B, C)
 
-MIT — voir `LICENSE`.
+| Lanceur | Taille | Δv utile | Entrée max | Atterrissage | Rôle |
+|---|---|---|---|---|---|
+| Saturn V (pas A) | 110,6 m | 15,8 km/s | 11 km/s | rétrofusée, aérofreinage | Lune, Mars, Vénus |
+| Starship cargo (pas B) | 121 m | 17,2 km/s | 8 km/s | aérofreinage, aérostat | Mars |
+| SLS + NERVA (pas C) | 112 m | 23,5 km/s | aucune | rétrofusée, aérostat | Lune, Mercure, géantes, Pluton |
+
+### Combinaisons
+
+EMU (Terre, Lune) · Apollo A7L (Lune) · Mars Z-2 (Mars) · Vénus (concept, 464 °C, 92 bar) ·
+Mercure (bouclier solaire) · Cryo (géantes, Pluton).
+
+### Échecs possibles
+
+- **Carburant** : Δv du lanceur inférieur au besoin de la destination → panne en route.
+- **Entrée atmosphérique** : bouclier trop faible pour la vitesse d'entrée (ex. Starship vers Vénus).
+- **Atterrissage** : mode d'arrivée incompatible (ex. SLS + NERVA vers Mars ou Vénus).
+- **Combinaison** : sortie impossible (température, pression, milieu).
+
+Après un échec, le bouton « Réessayer » ramène à la base de départ.
+
+### Ce qui change à l'arrivée
+
+Le véhicule d'arrivée est propre à la destination : module lunaire Apollo (LM),
+étage de descente Mars (bouclier + grue), module Venera (sphère blindée),
+atterrisseur Mercure à bouclier solaire, atterrisseur Pluton, capsule Apollo
+pour le retour sur Terre, ou aérostat à ballon H₂ pour les géantes.
+
+### Sortie et entrée d'atmosphère
+
+- Décollage : Max-Q, séparation du 1er étage, sortie de l'atmosphère (100 km),
+  puis voyage interplanétaire (distance réelle, durée réelle, durée compressée).
+- Arrivée : entrée atmosphérique avec plasma et bouclier (vitesse et échauffement
+  réels), puis freinage (rétrofusée, parachutes, grue ou ballon).
+
+## Sons
+
+Sons 100 % procéduraux (WebAudio) : ambiance par astre, pas, saut, atterrissage,
+réacteur, séparation d'étage, voyage, alarme, explosion, interface. Bouton 🔊 pour couper.
+
+## Fichiers
+
+- `src/main.js` — boucle, joueur, caméra, carte, préparation de mission, phases de vol.
+- `src/missions.js` — données des lanceurs, combinaisons, environnements, règles d'échec.
+- `src/rocket.js` — véhicules 3D (lanceurs et véhicules d'arrivée), flammes, plasma, particules.
+- `src/character.js` — astronaute en combinaison (6 combinaisons).
+- `src/world.js` — sol infini, pas de tir, tours, décor, eau, stations, ciels.
+- `src/bodies.js` — les 10 astres, reliefs, ciels et étalonnage.
+- `src/planets.js` — mesures réelles, distances orbitales, durées.
+- `src/surface.js`, `src/noise.js`, `src/space.js` — textures PBR et bruit procéduraux.
+- `src/travel.js`, `src/postfx.js`, `src/particles.js`, `src/sound.js`.

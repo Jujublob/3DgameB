@@ -175,8 +175,9 @@ export class Travel {
     }
 
     // la fusée devient petite et se couche vers la planète
+    // (échelle relative : les lanceurs font 110 à 122 m de long)
     const rg = this.rocket.group;
-    rg.scale.setScalar(0.32);
+    rg.scale.setScalar(6.4 / Math.max(20, this.rocket.length));
     rg.position.set(-2.0, 1.4, 0);
     rg.rotation.set(-1.22, 0, 0);
     rg.visible = true;
@@ -193,7 +194,7 @@ export class Travel {
 
     // la fusée ondule doucement
     const rg = this.rocket.group;
-    rg.position.set(-2.0 + Math.sin(this.t * 0.7) * 0.25, 1.4 + Math.sin(this.t * 0.9) * 0.18, 0);
+    rg.position.set(-2.4 + Math.sin(this.t * 0.7) * 0.25, 1.0 + Math.sin(this.t * 0.9) * 0.18, 1.2);
     rg.rotation.set(-1.22 + p * 0.1, 0, Math.sin(this.t * 0.8) * 0.07);
 
     // traînées de vitesse

@@ -35,6 +35,11 @@
     <div id="toast"></div>
     <div id="countdown"></div>
 
+    <div id="flight" class="hidden">
+      <div id="flight-phase">Décollage</div>
+      <div id="flight-stats"></div>
+    </div>
+
     <div id="travel" class="hidden">
       <div id="travel-dest">Cap sur la Lune</div>
       <div id="travel-sub">
@@ -42,6 +47,7 @@
         <span id="travel-speed">Vitesse : 39 500 km/h</span>
         <span id="travel-real">Durée réelle : 9,7 h</span>
       </div>
+      <div id="travel-vehicle"></div>
       <div id="travel-bar"><i id="travel-fill"></i></div>
       <div id="travel-eta">Arrivée dans 6,0 s</div>
     </div>
@@ -57,6 +63,40 @@
     </div>
   </div>
 
+  <div id="prep" class="hidden">
+    <div id="prep-card">
+      <div class="eyebrow">Préparation de mission</div>
+      <h2 id="prep-title">Cap sur Mars</h2>
+      <p id="prep-sub"></p>
+      <div id="prep-need"></div>
+      <div class="prep-grid">
+        <div>
+          <div class="prep-h">1 · Choisis le lanceur <span>3 véhicules, 3 pas de tir</span></div>
+          <div id="rocket-list" class="pick-list"></div>
+        </div>
+        <div>
+          <div class="prep-h">2 · Choisis la combinaison <span>la sortie peut échouer</span></div>
+          <div id="suit-list" class="pick-list"></div>
+        </div>
+      </div>
+      <div id="prep-sel">Aucun choix : prends un lanceur et une combinaison.</div>
+      <div class="prep-actions">
+        <button id="prep-back">← Changer de destination</button>
+        <button id="prep-go" disabled>Décoller</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="fail" class="hidden">
+    <div id="fail-card">
+      <div class="eyebrow" id="fail-eyebrow">Mission échouée</div>
+      <h2 id="fail-title">Échec de la mission</h2>
+      <p id="fail-reason"></p>
+      <p id="fail-advice">Tu es responsable de tes choix. Change de lanceur ou de combinaison, puis réessaie.</p>
+      <button id="fail-btn">Réessayer depuis la base</button>
+    </div>
+  </div>
+
   <div id="fade"></div>
 
   <div id="overlay">
@@ -64,10 +104,10 @@
       <div class="eyebrow">3DgameB</div>
       <h1 id="overlay-title">Mission Système solaire</h1>
       <p id="overlay-text">
-        Explore la Terre, puis pars pour les 8 planètes du système solaire, la Lune et Pluton.
-        Chaque astre a sa vraie gravité, sa vraie luminosité et ses vrais paysages.
-        Ouvre la carte du système solaire avec <b>M</b> ou le pupitre de navigation (<b>E</b>),
-        choisis ta destination et décolle. Il n'y a rien à ramasser : le but est d'explorer.
+        Explore la Terre, puis pars pour les 8 planètes, la Lune et Pluton.
+        Trois lanceurs t'attendent sur trois pas de tir (A, B, C) et six combinaisons spatiales sont disponibles.
+        Choisis le bon lanceur et la bonne combinaison pour chaque destination : un mauvais choix peut faire échouer la mission.
+        Chaque astre a sa vraie gravité, sa vraie luminosité et ses vrais paysages. Ouvre la carte avec <b>M</b> ou le pupitre (<b>E</b>).
       </p>
       <div class="keys">
         <span><b>ZQSD</b> / <b>WASD</b> : se déplacer</span>
