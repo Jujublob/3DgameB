@@ -15,7 +15,28 @@ python3 -m http.server 8080
 Commandes : `ZQSD` / `WASD` pour marcher, `Maj` pour courir, `Espace` pour sauter,
 clic sur l'écran pour capturer la souris (souris captive : elle pilote la caméra sans glisser, `Échap` pour la libérer),
 `V` pour passer de la vue 3e personne à la vue depuis la tête du personnage, molette pour le zoom,
-`E` pour le pupitre, `M` pour la carte.
+`E` pour agir (objectif de l'astre) ou utiliser le pupitre, `M` pour la carte, `F` pour tirer (Pluton).
+
+## Missions d'exploration par astre
+
+Chaque astre a sa propre activité. La ligne d'objectif en haut à gauche indique quoi faire.
+
+- **Terre** : vérifie les 3 vannes de carburant autour des pas de tir (`E`).
+- **Lune** : récupère le vaisseau lunaire abandonné.
+- **Mercure** : installe les 3 panneaux de bouclier solaire.
+- **Vénus** : collecte les 3 cartouches de refroidissement avant la surchauffe (60 s).
+- **Mars** : gère la base (Oxygène, Eau, Énergie). Répare un module en panne avec `E` et garde les trois en marche 15 s.
+- **Jupiter** : saut en parachute depuis le pont de saut (`E`), puis dirige-toi en l'air (ZQSD/WASD) vers la plateforme verte dans les nuages.
+- **Saturne** : récupère les 3 sondes météo.
+- **Uranus** : répare les 3 antennes du ballon.
+- **Neptune** : fixe les 3 ancres avant la tempête (60 s).
+- **Pluton** : bats 8 extraterrestres avec le rayon laser (`F` ou clic gauche quand la souris est captive). Tu as 3 points de bouclier.
+
+## Fluidité
+
+- Résolution adaptative : si le jeu rame, la résolution interne baisse ; elle remonte quand ça va vite.
+- Ombres 1024 px, MSAA 2x, rayons volumétriques à 14 pas et seulement sur les astres avec atmosphère.
+- Le flou de mouvement a été retiré (il coûtait un rendu plein écran).
 
 ## Exploration
 
@@ -78,6 +99,9 @@ réacteur, séparation d'étage, voyage, alarme, explosion, interface. Bouton �
 ## Fichiers
 
 - `src/main.js` — boucle, joueur, caméra, carte, préparation de mission, phases de vol.
+- `src/ui.js` — carte du système solaire, préparation de mission, touche E.
+- `src/player.js`, `src/camera.js`, `src/flight.js` — déplacement, caméra, vol et voyage.
+- `src/activities.js`, `src/parachute.js`, `src/aliens.js` — missions d'exploration par astre.
 - `src/missions.js` — données des lanceurs, combinaisons, environnements, règles d'échec.
 - `src/rocket.js` — véhicules 3D (lanceurs et véhicules d'arrivée), flammes, plasma, particules.
 - `src/character.js` — astronaute en combinaison (6 combinaisons).
