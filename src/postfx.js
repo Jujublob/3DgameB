@@ -55,8 +55,9 @@ const VolumetricShader = {
   `,
 };
 
-// Étalonnage (color grading) en espace d'affichage : exposition, contraste, saturation,
-// balance des blancs (chaud/froid), virage des ombres, vignettage.
+// Étalonnage (color grading) en espace d'affichage : netteté, aberration chromatique des bords,
+// exposition, contraste, saturation, balance des blancs, virage des ombres et des hautes
+// lumières, roulis des blancs, vignettage, grain.
 const GradeShader = {
   name: 'ColorGrade',
   uniforms: {
@@ -69,6 +70,11 @@ const GradeShader = {
     uVignette: { value: 0.28 },
     uGrain: { value: 0.025 },
     uTime: { value: 0.0 },
+    uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uCA: { value: 0.004 },
+    uSharpen: { value: 0.38 },
+    uShadowTint: { value: new THREE.Vector3(0, 0, 0) },
+    uHighlightTint: { value: new THREE.Vector3(0, 0, 0) },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -87,6 +93,11 @@ const GradeShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uTime;
+    uniform vec2 uTexel;
+    uniform float uCA;
+    uniform float uSharpen;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
     varying vec2 vUv;
 
     float hash(vec2 p) {
@@ -94,7 +105,24 @@ const GradeShader = {
     }
 
     void main() {
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      // Aberration chromatique : très légère, seulement vers les bords de l'écran.
+      vec2 q0 = vUv - 0.5;
+      vec2 ca = q0 * dot(q0, q0) * uCA;
+      vec3 c = vec3(
+        texture2D(tDiffuse, vUv + ca).r,
+        texture2D(tDiffuse, vUv).g,
+        texture2D(tDiffuse, vUv - ca).b
+      );
+      // Accentuation (masque flou) : rend les détails plus nets, surtout si la résolution baisse.
+      vec2 tx = uTexel * 1.5;
+      vec3 blur = (
+        texture2D(tDiffuse, vUv + vec2(tx.x, 0.0)).rgb +
+        texture2D(tDiffuse, vUv - vec2(tx.x, 0.0)).rgb +
+        texture2D(tDiffuse, vUv + vec2(0.0, tx.y)).rgb +
+        texture2D(tDiffuse, vUv - vec2(0.0, tx.y)).rgb
+      ) * 0.25;
+      c += (c - blur) * uSharpen;
+      c = max(c, vec3(0.0));
       c *= uExposure;
       c *= uTemp;
       // saturation
@@ -102,8 +130,12 @@ const GradeShader = {
       c = mix(vec3(lum), c, uSaturation);
       // contraste autour du gris moyen
       c = (c - 0.5) * uContrast + 0.5;
-      // virage des ombres (lift)
+      // virage des ombres (lift) et des hautes lumières
       c += uLift * (1.0 - smoothstep(0.0, 0.55, lum));
+      c += uShadowTint * (1.0 - smoothstep(0.0, 0.45, lum));
+      c += uHighlightTint * smoothstep(0.62, 1.0, lum);
+      // léger écrasement des blancs (roulis filmique) pour éviter les zones brûlées
+      c = c / (1.0 + max(c - 0.92, 0.0) * 0.55);
       // vignettage
       vec2 q = vUv - 0.5;
       float v = smoothstep(0.85, 0.25, length(q * vec2(1.05, 0.95)));
@@ -140,6 +172,14 @@ export class PostFX {
 
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
+    this._w = size.x;
+    this._h = size.y;
+    this._updateTexel();
+  }
+
+  _updateTexel() {
+    const pr = this.renderer.getPixelRatio();
+    this.grade.uniforms.uTexel.value.set(1 / Math.max(1, this._w * pr), 1 / Math.max(1, this._h * pr));
   }
 
   /** Compatibilité : le flou de mouvement (AfterimagePass) a été retiré pour gagner en fluidité. */
@@ -147,12 +187,16 @@ export class PostFX {
   setMotion() {}
 
   setSize(w, h) {
+    this._w = w;
+    this._h = h;
     this.composer.setSize(w, h);
+    this._updateTexel();
   }
 
   /** Résolution interne (qualité adaptative). */
   setPixelRatio(pr) {
     this.composer.setPixelRatio(pr);
+    this._updateTexel();
   }
 
   /** Rayons volumétriques : position écran du soleil (0..1) + force. */
@@ -188,6 +232,12 @@ export class PostFX {
     u.uTemp.value.set(temp[0], temp[1], temp[2]);
     const lift = g.lift || [0, 0, 0];
     u.uLift.value.set(lift[0], lift[1], lift[2]);
+    const sh = g.shadowTint || [0, 0, 0];
+    u.uShadowTint.value.set(sh[0], sh[1], sh[2]);
+    const hi = g.highlightTint || [0, 0, 0];
+    u.uHighlightTint.value.set(hi[0], hi[1], hi[2]);
+    u.uCA.value = g.ca ?? 0.004;
+    u.uSharpen.value = g.sharpen ?? 0.38;
   }
 
   render(dt, time) {
