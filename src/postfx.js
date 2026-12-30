@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 // Lumière volumétrique : rayons créés par diffusion radiale de la lumière du soleil.
@@ -35,18 +34,18 @@ const VolumetricShader = {
       vec3 god = vec3(0.0);
       vec2 delta = (uSun - vUv);
       float dist = length(delta);
-      vec2 stepv = delta * (0.92 / 28.0);
+      vec2 stepv = delta * (0.92 / 14.0);
       vec2 uv = vUv;
       float w = 1.0;
       float wsum = 0.0;
-      for (int i = 0; i < 28; i++) {
+      for (int i = 0; i < 14; i++) {
         uv += stepv;
         vec3 s = texture2D(tDiffuse, clamp(uv, 0.001, 0.999)).rgb;
         float lum = dot(s, vec3(0.299, 0.587, 0.114));
         float mask = smoothstep(uThreshold, uThreshold + 1.4, lum);
         god += s * mask * w;
         wsum += w;
-        w *= 0.955;
+        w *= 0.92;
       }
       god /= max(wsum, 0.001);
       float fall = smoothstep(1.2, 0.1, dist);
@@ -124,7 +123,7 @@ export class PostFX {
     const pr = renderer.getPixelRatio();
     const rt = new THREE.WebGLRenderTarget(size.x * pr, size.y * pr, {
       type: THREE.HalfFloatType,
-      samples: 4,
+      samples: 2,
     });
     this.composer = new EffectComposer(renderer, rt);
     this.composer.setSize(size.x, size.y);
@@ -133,48 +132,48 @@ export class PostFX {
     this.composer.addPass(this.renderPass);
 
     this.volumetric = new ShaderPass(VolumetricShader);
+    this.volumetric.enabled = false;
     this.composer.addPass(this.volumetric);
-
-    this.afterimage = new AfterimagePass(0.55);
-    this.composer.addPass(this.afterimage);
 
     this.output = new OutputPass();
     this.composer.addPass(this.output);
 
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
-    this._clear = 0;
   }
 
-  /** Efface l'historique du flou de mouvement (changement de monde ou de scène). */
-  resetMotion() {
-    this._clear = 3;
-  }
+  /** Compatibilité : le flou de mouvement (AfterimagePass) a été retiré pour gagner en fluidité. */
+  resetMotion() {}
+  setMotion() {}
 
   setSize(w, h) {
     this.composer.setSize(w, h);
   }
 
+  /** Résolution interne (qualité adaptative). */
+  setPixelRatio(pr) {
+    this.composer.setPixelRatio(pr);
+  }
+
   /** Rayons volumétriques : position écran du soleil (0..1) + force. */
   setVolumetric(sunDir, camera, intensity, tint) {
     const u = this.volumetric.uniforms;
-    if (intensity <= 0) {
+    if (intensity <= 0.01) {
       u.uIntensity.value = 0;
+      this.volumetric.enabled = false;
       return;
     }
     const p = this._v || (this._v = new THREE.Vector3());
     p.copy(sunDir).multiplyScalar(1000).add(camera.position).project(camera);
     if (p.z >= 1 || p.z < -1) {
       u.uIntensity.value = 0;
+      this.volumetric.enabled = false;
       return;
     }
     u.uSun.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
     u.uIntensity.value = intensity;
+    this.volumetric.enabled = true;
     if (tint) u.uTint.value.set(tint[0], tint[1], tint[2]);
-  }
-
-  setMotion(damp) {
-    this.afterimage.uniforms.damp.value = damp;
   }
 
   /** Étalonnage par astre. */
@@ -193,15 +192,6 @@ export class PostFX {
 
   render(dt, time) {
     this.grade.uniforms.uTime.value = time;
-    if (this._clear > 0) {
-      this._clear -= 1;
-      const u = this.afterimage.uniforms.damp;
-      const prev = u.value;
-      u.value = 0;
-      this.composer.render(dt);
-      u.value = prev;
-      return;
-    }
     this.composer.render(dt);
   }
 }
