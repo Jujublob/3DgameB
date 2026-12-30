@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>3DgameB — Mission Lune & Mars</title>
+  <title>3DgameB — Mission Système solaire</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -19,20 +19,18 @@
 
   <div id="hud" class="hidden">
     <div id="panel">
-      <div class="title">MISSION LUNE &amp; MARS</div>
+      <div class="title">MISSION SYSTÈME SOLAIRE</div>
       <div id="location">
         <span id="body-name">Terre</span>
         <span id="gravity">Gravité 9,81 m/s²</span>
       </div>
-      <div id="objective">Récupère les 5 cellules d'énergie.</div>
-      <div class="cells">
-        <span id="cell-count">0 / 5</span>
-        <span id="cell-dots"><i></i><i></i><i></i><i></i><i></i></span>
-      </div>
+      <div id="objective">Explore librement. Carte du système solaire : touche M ou le pupitre (E).</div>
     </div>
+    <div id="info"></div>
+    <button id="sound-btn" title="Activer ou couper le son">🔊</button>
     <div id="hint">
       <b>ZQSD / WASD</b> ou flèches : bouger · <b>Maj</b> : courir · <b>Espace</b> : sauter<br />
-      Glisser la souris : caméra · Molette : zoom · <b>E</b> : utiliser le pupitre
+      Glisser la souris : caméra · Molette : zoom · <b>E</b> : pupitre · <b>M</b> : carte
     </div>
     <div id="toast"></div>
     <div id="countdown"></div>
@@ -42,9 +40,20 @@
       <div id="travel-sub">
         <span id="travel-dist">Distance : 384 400 km</span>
         <span id="travel-speed">Vitesse : 39 500 km/h</span>
+        <span id="travel-real">Durée réelle : 9,7 h</span>
       </div>
       <div id="travel-bar"><i id="travel-fill"></i></div>
-      <div id="travel-eta">Arrivée dans 7,0 s</div>
+      <div id="travel-eta">Arrivée dans 6,0 s</div>
+    </div>
+  </div>
+
+  <div id="map" class="hidden">
+    <div id="map-card">
+      <div class="eyebrow">Carte du système solaire</div>
+      <h2 id="map-title">Choisis ta destination</h2>
+      <p id="map-sub"></p>
+      <div id="map-list"></div>
+      <button id="map-close">Rester ici</button>
     </div>
   </div>
 
@@ -53,11 +62,12 @@
   <div id="overlay">
     <div id="card">
       <div class="eyebrow">3DgameB</div>
-      <h1 id="overlay-title">Mission Lune &amp; Mars</h1>
+      <h1 id="overlay-title">Mission Système solaire</h1>
       <p id="overlay-text">
-        La fusée est sur le pas de tir, mais il manque les 5 cellules d'énergie.
-        Ramasse-les, active le pupitre et décolle. Tu voyageras jusqu'à la Lune,
-        puis vers Mars, avant de rentrer sur Terre. La gravité change à chaque astre !
+        Explore la Terre, puis pars pour les 8 planètes du système solaire, la Lune et Pluton.
+        Chaque astre a sa vraie gravité, sa vraie luminosité et ses vrais paysages.
+        Ouvre la carte du système solaire avec <b>M</b> ou le pupitre de navigation (<b>E</b>),
+        choisis ta destination et décolle. Il n'y a rien à ramasser : le but est d'explorer.
       </p>
       <div class="keys">
         <span><b>ZQSD</b> / <b>WASD</b> : se déplacer</span>
@@ -65,6 +75,7 @@
         <span><b>Espace</b> : sauter</span>
         <span><b>Souris</b> : caméra</span>
         <span><b>E</b> : pupitre</span>
+        <span><b>M</b> : carte</span>
       </div>
       <button id="play-btn">Jouer</button>
     </div>
