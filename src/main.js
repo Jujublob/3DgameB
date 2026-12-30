@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
 import { BODIES, MOUNT_TOP, DECK_RADIUS } from './bodies.js';
-import { PLANET_ORDER, makeLeg } from './planets.js';
+import { PLANET_DATA, PLANET_ORDER, makeLeg } from './planets.js';
+import { ROCKETS, ROCKET_ORDER, SUITS, SUIT_ORDER, DEST, checkMission } from './missions.js';
 import { Character } from './character.js';
 import { Rocket } from './rocket.js';
 import { Travel } from './travel.js';
@@ -20,26 +21,35 @@ renderer.toneMappingExposure = 1.0;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.2, 2000);
 const postfx = new PostFX(renderer, scene, camera);
 const sound = new Sound();
 
 // ---------------------------------------------------------------- État du jeu
 const state = {
   started: false,
-  phase: 'explore', // explore | map | countdown | liftoff | travel | landing
+  phase: 'explore', // explore | map | prep | countdown | liftoff | travel | landing | failed
   bodyId: 'earth',
+  originId: 'earth',
+  destination: null,
+  leg: null,
+  rocketId: null,
+  suitId: 'emu',
+  verdict: null,
   countdown: 0,
   countdownBeep: 6,
   winTimer: -1,
   travelTime: 0,
   travelDur: 0,
   fading: false,
-  destination: null,
-  leg: null,
+  liftStage: 0,
+  failStage: null,
+  failDone: false,
+  arriveId: null,
+  timeScale: 1, // accéléré pour les tests automatiques
 };
 
-const pos = new THREE.Vector3(0, 0, 16);
+const pos = new THREE.Vector3(0, 0, 32);
 const vel = new THREE.Vector3();
 const vyState = { vy: 0, grounded: true, y: pos.y };
 let charYaw = Math.PI;
@@ -55,8 +65,6 @@ const camLook = new THREE.Vector3(0, 6, 0);
 const el = {
   hud: document.getElementById('hud'),
   overlay: document.getElementById('overlay'),
-  overlayTitle: document.getElementById('overlay-title'),
-  overlayText: document.getElementById('overlay-text'),
   playBtn: document.getElementById('play-btn'),
   bodyName: document.getElementById('body-name'),
   gravity: document.getElementById('gravity'),
@@ -64,11 +72,15 @@ const el = {
   info: document.getElementById('info'),
   toast: document.getElementById('toast'),
   countdown: document.getElementById('countdown'),
+  flight: document.getElementById('flight'),
+  flightPhase: document.getElementById('flight-phase'),
+  flightStats: document.getElementById('flight-stats'),
   travel: document.getElementById('travel'),
   travelDest: document.getElementById('travel-dest'),
   travelDist: document.getElementById('travel-dist'),
   travelSpeed: document.getElementById('travel-speed'),
   travelReal: document.getElementById('travel-real'),
+  travelVehicle: document.getElementById('travel-vehicle'),
   travelFill: document.getElementById('travel-fill'),
   travelEta: document.getElementById('travel-eta'),
   fade: document.getElementById('fade'),
@@ -76,6 +88,19 @@ const el = {
   mapSub: document.getElementById('map-sub'),
   mapList: document.getElementById('map-list'),
   mapClose: document.getElementById('map-close'),
+  prep: document.getElementById('prep'),
+  prepTitle: document.getElementById('prep-title'),
+  prepSub: document.getElementById('prep-sub'),
+  prepNeed: document.getElementById('prep-need'),
+  rocketList: document.getElementById('rocket-list'),
+  suitList: document.getElementById('suit-list'),
+  prepSel: document.getElementById('prep-sel'),
+  prepGo: document.getElementById('prep-go'),
+  prepBack: document.getElementById('prep-back'),
+  fail: document.getElementById('fail'),
+  failTitle: document.getElementById('fail-title'),
+  failReason: document.getElementById('fail-reason'),
+  failBtn: document.getElementById('fail-btn'),
   soundBtn: document.getElementById('sound-btn'),
 };
 
@@ -87,6 +112,7 @@ function toast(msg, ms = 3000) {
   toastTimer = setTimeout(() => el.toast.classList.remove('show'), ms);
 }
 
+const fmtN = (n, d = 1) => n.toLocaleString('fr-FR', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 const fmtGravity = (g) => `${g.toFixed(2).replace('.', ',')} m/s²`;
 const fmtSpeed = (v) => `${v.toLocaleString('fr-FR')} km/h`;
 function fmtKm(km) {
@@ -100,24 +126,33 @@ function updateHUD() {
   el.bodyName.textContent = body.name;
   el.gravity.textContent = `Gravité ${fmtGravity(body.gravity)}`;
   const destName = state.destination ? BODIES[state.destination].travelName : '';
+  const rk = state.rocketId ? ROCKETS[state.rocketId] : null;
   switch (state.phase) {
     case 'explore':
-      el.objective.textContent = 'Explore librement. Carte du système solaire : touche M ou le pupitre (E).';
+      el.objective.textContent = body.station
+        ? 'Station aérostat : explore la nacelle. Carte du système solaire : M ou pupitre (E).'
+        : 'Explore librement, sans limite. Carte du système solaire : touche M ou le pupitre (E).';
       break;
     case 'map':
       el.objective.textContent = 'Choisis ta destination dans la carte.';
       break;
+    case 'prep':
+      el.objective.textContent = `Préparation de mission vers ${destName} : choisis un lanceur et une combinaison.`;
+      break;
     case 'countdown':
-      el.objective.textContent = `Décollage imminent — cap sur ${destName}.`;
+      el.objective.textContent = `Décollage imminent — ${rk ? rk.name : ''} sur le ${rk ? rk.padName.toLowerCase() : 'pas de tir'}, cap sur ${destName}.`;
       break;
     case 'liftoff':
-      el.objective.textContent = `Décollage ! Cap sur ${destName}.`;
+      el.objective.textContent = `Décollage du ${rk ? rk.name : 'lanceur'} ! Cap sur ${destName}.`;
       break;
     case 'travel':
-      el.objective.textContent = `Voyage vers ${destName}...`;
+      el.objective.textContent = `Voyage vers ${destName} à bord du ${rk ? rk.name : 'vaisseau'}...`;
       break;
     case 'landing':
-      el.objective.textContent = 'Atterrissage en cours...';
+      el.objective.textContent = `Arrivée sur ${destName} à bord du ${DEST[state.destination]?.arriveName || 'véhicule d’arrivée'}...`;
+      break;
+    case 'failed':
+      el.objective.textContent = 'Mission échouée. Change de lanceur ou de combinaison.';
       break;
     default:
       el.objective.textContent = 'Explore librement.';
@@ -125,6 +160,7 @@ function updateHUD() {
 }
 
 function fillInfo(body) {
+  const d = DEST[body.id];
   const rows = [
     ['Type', body.type],
     ['Diamètre', `${body.diameterKm.toLocaleString('fr-FR')} km`],
@@ -138,6 +174,7 @@ function fillInfo(body) {
     ['Vitesse orbitale', `${body.orbitalKmS.toFixed(2).replace('.', ',')} km/s`],
     ['Atmosphère', body.atmosphere],
     ['Lieu', body.place],
+    ['Arrivée', d ? d.arriveName : '—'],
   ];
   el.info.innerHTML =
     `<div class="info-head">FICHE ASTRE</div>` +
@@ -149,50 +186,69 @@ function fillInfo(body) {
 const rocket = new Rocket(scene);
 const travel = new Travel(scene, rocket);
 
-const player = new Character({
-  suit: 0xf26b1d, pants: 0x28324a, skin: 0xf1c27d, hair: 0x2b1d12, accent: 0xffd166, scale: 0.94,
-});
+const player = new Character({ suitId: 'emu', scale: 0.95 });
 scene.add(player.group);
 
-const npcCheer = new Character({
-  suit: 0x2f7de0, pants: 0x1f2937, skin: 0xe0ac69, hair: 0x1c1c1c, accent: 0xfacc15, scale: 0.95,
-});
-npcCheer.group.position.set(-6.4, 0, 9.0);
-npcCheer.group.rotation.y = Math.atan2(0 - -6.4, 16 - 9.0);
+const npcCheer = new Character({ suitId: 'emu', scale: 0.95 });
+npcCheer.group.position.set(-6.5, 0, 34.5);
+npcCheer.group.rotation.y = Math.atan2(0 - -6.5, 24 - 34.5);
 scene.add(npcCheer.group);
 
-const npcWave = new Character({
-  suit: 0xf4f4f4, pants: 0x334155, skin: 0xffd7b4, hair: 0x7a4a2a, accent: 0x22c55e, scale: 0.97,
-});
-npcWave.group.position.set(-9.0, 0, 12.5);
-npcWave.group.rotation.y = Math.atan2(0 - -9.0, 16 - 12.5);
+const npcWave = new Character({ suitId: 'emu', scale: 0.97 });
+npcWave.group.position.set(-10.5, 0, 37.5);
+npcWave.group.rotation.y = Math.atan2(0 - -10.5, 24 - 37.5);
 scene.add(npcWave.group);
 
 // ---------------------------------------------------------------- Mondes
 let world = null;
 
-function loadBody(id, { landing = false } = {}) {
+function loadBody(id, { landing = false, arriveId = null } = {}) {
   if (world) world.dispose();
   world = createWorld(scene, renderer, id);
   scene.environment = world.envMap;
   scene.fog = world.fog;
   scene.background = world.background;
 
-  rocket.reset();
-  rocket.group.scale.setScalar(1);
-  rocket.group.rotation.set(0, 0, 0);
-  rocket.group.position.set(0, MOUNT_TOP, 0);
-  rocket.group.visible = true;
-  rocket.setSmokeColor(world.body.smokeColor);
-  world.setTowerArm(false);
-
   state.bodyId = id;
   state.phase = 'explore';
   state.winTimer = -1;
   state.countdown = 0;
   state.fading = false;
+  state.failDone = false;
+  state.failStage = null;
+  el.flight.classList.add('hidden');
+  el.travel.classList.add('hidden');
+  el.fail.classList.add('hidden');
+  el.countdown.classList.remove('show');
 
-  const spawnZ = world.body.station ? 8.5 : 16;
+  rocket.setSmokeColor(world.body.smokeColor);
+  world.setTowerArm(false);
+
+  if (landing && arriveId) {
+    // le véhicule d'arrivée est propre à la destination (LM, Venera, aérostat...)
+    rocket.reset();
+    rocket.setType(arriveId);
+    rocket.group.visible = false; // il apparaît au début de la descente
+    state.arriveId = arriveId;
+    if (id === 'earth') for (const r of ROCKET_ORDER) world.setParked(r, false);
+  } else if (id === 'earth') {
+    // Terre : la flotte est garée sur les 3 pas de tir
+    rocket.setType('saturn5');
+    rocket.reset();
+    rocket.group.visible = false;
+    for (const r of ROCKET_ORDER) world.setParked(r, true);
+    state.arriveId = null;
+  } else {
+    // autres mondes : le véhicule d'arrivée reste posé sur le pas de tir
+    const arr = DEST[id]?.arrive || 'lm';
+    rocket.reset();
+    rocket.setType(arr);
+    rocket.place(0, MOUNT_TOP, 0, 0);
+    rocket.group.visible = true;
+    state.arriveId = arr;
+  }
+
+  const spawnZ = world.body.station ? 8.5 : 32;
   pos.set(0, world.terrainHeight(0, spawnZ), spawnZ);
   vel.set(0, 0, 0);
   vyState.vy = 0;
@@ -201,10 +257,11 @@ function loadBody(id, { landing = false } = {}) {
   stepAcc = 0;
   charYaw = Math.PI;
   camYaw = 0;
-  camPitch = world.body.station ? 0.5 : 0.3;
-  camDist = 7.5;
-  camLook.set(0, 8, 0);
+  camPitch = world.body.station ? 0.5 : 0.22;
+  camDist = 8.5;
+  camLook.set(0, 6, 0);
 
+  player.setSuit(state.suitId);
   player.group.position.copy(pos);
   player.group.rotation.y = charYaw;
   player.group.visible = !landing;
@@ -236,9 +293,9 @@ window.addEventListener('keydown', (e) => {
       else if (state.phase === 'map') closeMap();
       return;
     }
-    if (e.code === 'Escape' && state.phase === 'map') {
-      closeMap();
-      return;
+    if (e.code === 'Escape') {
+      if (state.phase === 'map') { closeMap(); return; }
+      if (state.phase === 'prep') { closePrep(); return; }
     }
     if (e.code === 'KeyE' && state.phase === 'explore') {
       tryInteract();
@@ -271,7 +328,7 @@ canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('wheel', (e) => {
   if (!state.started) return;
-  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.008, 4, 14);
+  camDist = THREE.MathUtils.clamp(camDist + e.deltaY * 0.008, 4, 16);
 }, { passive: true });
 
 window.addEventListener('resize', () => {
@@ -340,40 +397,176 @@ function chooseDestination(id) {
   state.destination = id;
   state.leg = makeLeg(state.bodyId, id);
   el.map.classList.add('hidden');
-  startCountdown();
+  openPrep();
 }
 
 function tryInteract() {
   if (state.phase !== 'explore') return;
   const d = Math.hypot(pos.x - world.consolePos.x, pos.z - world.consolePos.z);
-  if (d < 3.2) openMap();
+  if (d < 3.4) openMap();
   else toast('Approche-toi du pupitre de navigation (écran bleu).', 2200);
 }
 
+// ---------------------------------------------------------------- Préparation de mission
+function openPrep() {
+  state.phase = 'prep';
+  keys.clear();
+  state.rocketId = null;
+  state.suitId = null;
+  state.verdict = null;
+  buildPrep();
+  el.prep.classList.remove('hidden');
+  sound.openMap();
+  updateHUD();
+}
+
+function closePrep() {
+  if (state.phase !== 'prep') return;
+  state.phase = 'explore';
+  state.destination = null;
+  state.leg = null;
+  el.prep.classList.add('hidden');
+  sound.closeMap();
+  updateHUD();
+}
+
+function buildPrep() {
+  const id = state.destination;
+  const b = BODIES[id];
+  const d = DEST[id];
+  const leg = state.leg || makeLeg(state.bodyId, id);
+  el.prepTitle.textContent = `Cap sur ${b.travelName}`;
+  el.prepSub.textContent = `${fmtKm(leg.km)} · ≈ ${leg.real} de voyage · Arrivée : ${d.arriveName}`;
+  const entryLine = d.landing === 'aero'
+    ? `Entrée atmosphérique : <b>${d.entryKmS.toFixed(1).replace('.', ',')} km/s</b> (bouclier ${d.entryTemp})`
+    : `Pas d’entrée hypervitesse · mode d’arrivée : <b>${d.landingLabel}</b>`;
+  el.prepNeed.innerHTML =
+    `<b>Environnement :</b> ${d.need}<br>` +
+    `<b>Vitesse totale nécessaire :</b> ≈ ${d.dv.toFixed(1).replace('.', ',')} km/s · ${entryLine}<br>` +
+    `<b>Science :</b> ${d.science}<br>` +
+    `Tu es responsable de tes choix : un lanceur trop faible, un bouclier insuffisant, un mauvais mode d’atterrissage ou une combinaison inadaptée font échouer la mission.`;
+
+  // ---- Lanceurs
+  el.rocketList.innerHTML = '';
+  for (const rid of ROCKET_ORDER) {
+    const r = ROCKETS[rid];
+    const btn = document.createElement('button');
+    btn.className = 'pick';
+    btn.dataset.id = rid;
+    btn.innerHTML =
+      `<span class="pk-name">${r.name}</span>` +
+      `<span class="pk-tag">${r.padName} · ${r.height.toFixed(1).replace('.', ',')} m de haut · ${r.tag}</span>` +
+      `<span class="pk-spec">Δv utile <b>${r.dv.toFixed(1).replace('.', ',')} km/s</b> · entrée max <b>${r.entryMax > 0 ? `${r.entryMax.toFixed(1).replace('.', ',')} km/s` : 'aucune'}</b> · atterrissage : <b>${r.landingText}</b></span>` +
+      `<span class="pk-spec">Masse ${r.mass} · poussée ${r.thrust}</span>` +
+      `<span class="pk-desc">${r.desc}</span>`;
+    btn.addEventListener('click', () => {
+      state.rocketId = rid;
+      sound.select();
+      markPick(el.rocketList, rid);
+      refreshPrepSel();
+    });
+    el.rocketList.appendChild(btn);
+  }
+
+  // ---- Combinaisons
+  el.suitList.innerHTML = '';
+  for (const sid of SUIT_ORDER) {
+    const s = SUITS[sid];
+    const names = s.bodies.map((bid) => BODIES[bid].name).join(', ');
+    const btn = document.createElement('button');
+    btn.className = 'pick';
+    btn.dataset.id = sid;
+    btn.innerHTML =
+      `<span class="pk-name">${s.name}</span>` +
+      `<span class="pk-tag">Masse ${s.mass} · autonomie ${s.hours}</span>` +
+      `<span class="pk-spec">Température <b>${s.temp}</b> · Pression <b>${s.pressure}</b></span>` +
+      `<span class="pk-spec">Conçue pour : <b>${names}</b></span>` +
+      `<span class="pk-desc">${s.desc}</span>`;
+    btn.addEventListener('click', () => {
+      state.suitId = sid;
+      sound.select();
+      markPick(el.suitList, sid);
+      refreshPrepSel();
+    });
+    el.suitList.appendChild(btn);
+  }
+  refreshPrepSel();
+}
+
+function markPick(list, id) {
+  for (const c of list.querySelectorAll('.pick')) c.classList.toggle('on', c.dataset.id === id);
+}
+
+function refreshPrepSel() {
+  const r = state.rocketId ? ROCKETS[state.rocketId] : null;
+  const s = state.suitId ? SUITS[state.suitId] : null;
+  if (!r && !s) {
+    el.prepSel.textContent = 'Aucun choix : prends un lanceur et une combinaison.';
+  } else {
+    el.prepSel.innerHTML =
+      `Lanceur : <b>${r ? `${r.name} (${r.padName})` : '—'}</b> · Combinaison : <b>${s ? s.name : '—'}</b>` +
+      (r && s ? ' · Prêt au décollage.' : ' · Choix incomplet.');
+  }
+  el.prepGo.disabled = !(r && s);
+}
+
+el.prepGo.addEventListener('click', () => startCountdown());
+el.prepBack.addEventListener('click', () => {
+  el.prep.classList.add('hidden');
+  state.phase = 'explore';
+  openMap();
+});
+
 // ---------------------------------------------------------------- Départ
+function prepareRocketForMission() {
+  const p = world.padPosition(state.rocketId);
+  world.setParked(state.rocketId, false);
+  rocket.setType(state.rocketId);
+  rocket.reset();
+  rocket.place(p.x, MOUNT_TOP, p.z, 0);
+  rocket.group.visible = true;
+  world.setTowerArm(true);
+}
+
 function startCountdown() {
+  if (!state.rocketId || !state.suitId || !state.destination) return;
+  state.originId = state.bodyId;
+  state.verdict = checkMission(state.rocketId, state.suitId, state.destination);
+  state.suitId = state.suitId;
+  player.setSuit(state.suitId);
+  el.prep.classList.add('hidden');
+
+  prepareRocketForMission();
+
   state.phase = 'countdown';
   state.countdown = 5.0;
   state.countdownBeep = 6;
-  rocket.state = 'countdown';
+  state.liftStage = 0;
+  state.failDone = false;
+  rocket.startCountdown();
   el.countdown.classList.add('show');
   el.countdown.textContent = '5';
   updateHUD();
   sound.countdownBeep(false);
-  toast(`Décollage pour ${BODIES[state.destination].travelName} dans 5 s…`, 2400);
+  const r = ROCKETS[state.rocketId];
+  toast(`${r.name} sur le ${r.padName.toLowerCase()} : décollage pour ${BODIES[state.destination].travelName} dans 5 s…`, 2800);
+  void state.suitId;
 }
 
 function startLiftoff() {
   state.phase = 'liftoff';
   state.winTimer = -1;
-  rocket.state = 'liftoff';
-  world.setTowerArm(true);
+  state.liftStage = 0;
+  rocket.startLiftoff();
   el.countdown.classList.remove('show');
+  el.flight.classList.remove('hidden');
+  el.flightPhase.textContent = 'Décollage';
+  el.flightStats.textContent = 'Allumage des moteurs…';
   camShake = 1;
   sound.startRumble();
   sound.countdownBeep(true);
   updateHUD();
-  toast(`Décollage ! Cap sur ${BODIES[state.destination].travelName}.`, 3600);
+  toast(`Décollage du ${ROCKETS[state.rocketId].name} ! Cap sur ${BODIES[state.destination].travelName}.`, 3200);
 }
 
 function startGame() {
@@ -382,17 +575,58 @@ function startGame() {
   el.overlay.classList.add('hidden');
   el.hud.classList.remove('hidden');
   camYaw = 0;
-  camPitch = 0.3;
-  camDist = 7.5;
+  camPitch = 0.22;
+  camDist = 8.5;
   sound.init();
   sound.setWorld(state.bodyId);
   sound.ui();
   updateHUD();
-  toast('Terre : explore le site, puis ouvre la carte (M) ou utilise le pupitre (E).', 4200);
+  toast('Terre : 3 pas de tir (A, B, C) et 6 combinaisons. Ouvre la carte (M) ou utilise le pupitre (E).', 4600);
 }
 
 el.playBtn.addEventListener('click', startGame);
 el.mapClose.addEventListener('click', () => { sound.closeMap(); closeMap(); });
+
+// ---------------------------------------------------------------- Échec de mission
+const FAIL_TITLES = {
+  dv: 'Panne de carburant en route',
+  entry: 'Désintégration à l’entrée atmosphérique',
+  landing: 'Échec de l’atterrissage',
+  suit: 'Sortie impossible : combinaison inadaptée',
+};
+
+function failMission(stage) {
+  if (state.failDone) return;
+  state.failDone = true;
+  state.failStage = stage;
+  state.phase = 'failed';
+  el.flight.classList.add('hidden');
+  el.travel.classList.add('hidden');
+  el.fade.classList.remove('on');
+  sound.stopTravel(0.2);
+  sound.stopRumble(0.3);
+  sound.boom();
+  if (stage === 'suit') sound.alarm();
+  rocket.failBurst();
+  el.failTitle.textContent = FAIL_TITLES[stage] || 'Mission échouée';
+  el.failReason.textContent = state.verdict?.reason || 'La mission a échoué.';
+  el.fail.classList.remove('hidden');
+  updateHUD();
+}
+
+function retryMission() {
+  el.fail.classList.add('hidden');
+  state.destination = null;
+  state.leg = null;
+  state.verdict = null;
+  state.failDone = false;
+  state.failStage = null;
+  state.rocketId = null;
+  loadBody(state.originId, { landing: false });
+  toast('Retour à la base. Choisis une nouvelle destination et un nouveau matériel.', 3200);
+}
+
+el.failBtn.addEventListener('click', retryMission);
 
 // ---------------------------------------------------------------- Voyage interplanétaire
 function beginTravel() {
@@ -401,11 +635,13 @@ function beginTravel() {
   const leg = state.leg || makeLeg(state.bodyId, to);
   state.leg = leg;
   const dest = BODIES[to];
+  const r = ROCKETS[state.rocketId];
 
   state.phase = 'travel';
   state.travelTime = 0;
   state.travelDur = leg.dur;
   state.fading = false;
+  el.flight.classList.add('hidden');
 
   // on masque le monde : place au vide spatial
   world.root.visible = false;
@@ -423,13 +659,17 @@ function beginTravel() {
   el.travelDist.textContent = `Distance : ${fmtKm(leg.km)}`;
   el.travelSpeed.textContent = `Vitesse : ${fmtSpeed(leg.kmh)}`;
   el.travelReal.textContent = `Durée réelle : ${leg.real}`;
+  el.travelVehicle.textContent = `${r.name} → ${DEST[to].arriveName} à l’arrivée`;
   el.travelEta.textContent = `Arrivée dans ${leg.dur.toFixed(1).replace('.', ',')} s`;
   el.travelFill.style.width = '0%';
   el.travel.classList.remove('hidden');
+  el.fade.classList.remove('on');
   updateHUD();
   sound.stopRumble(0.6);
   sound.startTravel(leg.dur);
 }
+
+const DV_FAIL_AT = 0.5;
 
 function updateTravel(dt) {
   state.travelTime += dt;
@@ -438,6 +678,12 @@ function updateTravel(dt) {
   el.travelFill.style.width = `${(p * 100).toFixed(1)}%`;
   const left = Math.max(0, state.travelDur - state.travelTime);
   el.travelEta.textContent = `Arrivée dans ${left.toFixed(1).replace('.', ',')} s`;
+
+  // Carburant insuffisant : le moteur s'éteint à mi-parcours
+  if (state.verdict && state.verdict.stage === 'dv' && p >= DV_FAIL_AT) {
+    failMission('dv');
+    return;
+  }
   if (p >= 1 && !state.fading) startArrival();
 }
 
@@ -447,30 +693,46 @@ function startArrival() {
   sound.stopTravel(0.3);
   setTimeout(() => {
     const to = state.destination;
+    const dest = DEST[to];
     travel.stop();
     el.travel.classList.add('hidden');
-    loadBody(to, { landing: true });
-    scene.environment = world.envMap;
-    scene.fog = world.fog;
-    scene.background = world.background;
-
+    loadBody(to, { landing: true, arriveId: dest.arrive });
     state.phase = 'landing';
-    rocket.startLanding(40, MOUNT_TOP, 5.0);
-    camLook.set(0, 46, 0);
-    camera.position.set(24, 8, 32);
+    const v = rocket.vehicle;
+    const mode = dest.landing;
+    const entry = mode === 'aero';
+    const fromY = mode === 'retro' ? 80 + v.height : mode === 'aerostat' ? 48 + v.height : 110 + v.height * 2.2;
+    v.group.visible = true;
+    rocket.startLanding({ mode, fromY, toY: MOUNT_TOP, dur: 5.8, entry, x: 0, z: 0 });
+    camLook.set(0, fromY * 0.55, 0);
+    camera.position.set(52, 10, 64);
     camera.lookAt(camLook);
     el.fade.classList.remove('on');
     state.fading = false;
-    sound.landing(5.0);
+    el.flight.classList.remove('hidden');
+    el.flightPhase.textContent = mode === 'aerostat' ? 'Approche de l’aérostat'
+      : entry ? 'Entrée atmosphérique' : 'Descente propulsive';
+    el.flightStats.textContent = entry
+      ? `Vitesse d’entrée : ${dest.entryKmS.toFixed(1).replace('.', ',')} km/s · bouclier : ${dest.entryTemp}`
+      : `${dest.landingLabel} · véhicule : ${dest.arriveName}`;
+    sound.landing(5.8);
     updateHUD();
-  }, 380);
+  }, 420);
 }
 
 function finishLanding() {
+  if (state.failDone) return;
+  if (state.verdict && state.verdict.stage === 'suit') {
+    failMission('suit');
+    return;
+  }
+  el.flight.classList.add('hidden');
+  player.setSuit(state.suitId);
   player.group.visible = true;
   state.phase = 'explore';
   state.destination = null;
   state.leg = null;
+  state.rocketId = null;
   updateHUD();
   const b = world.body;
   toast(`Bienvenue sur ${b.travelName} ! Gravité ${fmtGravity(b.gravity)}.`, 5200);
@@ -478,6 +740,8 @@ function finishLanding() {
 }
 
 // ---------------------------------------------------------------- Mise à jour du joueur
+const LOCKED = ['countdown', 'liftoff', 'travel', 'landing', 'map', 'prep', 'failed'];
+
 function updatePlayer(dt, t) {
   const fwd = new THREE.Vector3(-Math.sin(camYaw), 0, -Math.cos(camYaw));
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
@@ -487,7 +751,7 @@ function updatePlayer(dt, t) {
   if (keys.has('KeyD') || keys.has('ArrowRight')) wish.add(right);
   if (keys.has('KeyA') || keys.has('KeyQ') || keys.has('ArrowLeft')) wish.sub(right);
 
-  const locked = ['countdown', 'liftoff', 'travel', 'landing', 'map'].includes(state.phase);
+  const locked = LOCKED.includes(state.phase);
   const hasInput = wish.lengthSq() > 0.001 && !locked;
   if (hasInput) wish.normalize();
 
@@ -508,7 +772,7 @@ function updatePlayer(dt, t) {
   pos.x += vel.x * dt;
   pos.z += vel.z * dt;
 
-  // Collisions simples (cercles)
+  // Collisions simples (cercles) avec les objets visibles
   for (const c of world.colliders) {
     const dx = pos.x - c.x;
     const dz = pos.z - c.z;
@@ -521,12 +785,15 @@ function updatePlayer(dt, t) {
     }
   }
 
-  // Limite de la zone jouable (plateforme plus petite sur les géantes)
-  const rMax = body.playRadius || 52;
-  const rr = Math.hypot(pos.x, pos.z);
-  if (rr > rMax) {
-    pos.x *= rMax / rr;
-    pos.z *= rMax / rr;
+  // Aucun mur invisible sur les planètes : on marche sans limite.
+  // Sur une station aérienne, seule la rambarde (visible) retient le joueur.
+  if (body.station) {
+    const lim = DECK_RADIUS - 0.55;
+    const rr = Math.hypot(pos.x, pos.z);
+    if (rr > lim) {
+      pos.x *= lim / rr;
+      pos.z *= lim / rr;
+    }
   }
 
   // Saut et gravité réalistes : v = racine(2 * g * h)
@@ -583,24 +850,24 @@ function updatePlayer(dt, t) {
 // ---------------------------------------------------------------- Caméra
 function updateCamera(dt, t) {
   if (!state.started) {
-    const a = t * 0.12 + 0.6;
-    camera.position.set(Math.sin(a) * 26, 8 + Math.sin(a * 0.6) * 2, Math.cos(a) * 26);
-    camera.lookAt(0, 9, 0);
+    const a = t * 0.06 + 0.6;
+    camera.position.set(Math.sin(a) * 190 - 20, 55 + Math.sin(a * 0.6) * 12, Math.cos(a) * 190 + 40);
+    camera.lookAt(0, 42, 0);
     return;
   }
 
+  const rp = rocket.group.position;
+
   if (state.phase === 'liftoff') {
-    // Caméra cinématique au sol qui suit la fusée
-    const cp = new THREE.Vector3(17, 2.6, 21);
-    camera.position.lerp(cp, 1 - Math.exp(-dt * 2.2));
-    const target = new THREE.Vector3(
-      rocket.group.position.x * 0.85,
-      Math.min(rocket.group.position.y + 7, 260),
-      rocket.group.position.z,
-    );
-    camLook.lerp(target, 1 - Math.exp(-dt * 4));
-    camShake = Math.max(0, camShake - dt * 0.55);
-    const sh = camShake * camShake * 0.35;
+    // Caméra cinématique au sol, loin du pas de tir (les fusées font 110 m)
+    const pad = world.padPosition(state.rocketId);
+    const cp = new THREE.Vector3(pad.x + 80, 24, pad.z + 168);
+    camera.position.lerp(cp, 1 - Math.exp(-dt * 2.4));
+    const len = rocket.length;
+    const target = new THREE.Vector3(rp.x, Math.min(rp.y + len * 0.36, 300), rp.z);
+    camLook.lerp(target, 1 - Math.exp(-dt * 5));
+    camShake = Math.max(0, camShake - dt * 0.5);
+    const sh = camShake * camShake * 0.9;
     camera.position.x += (Math.random() - 0.5) * sh;
     camera.position.y += (Math.random() - 0.5) * sh;
     camera.lookAt(camLook);
@@ -608,11 +875,10 @@ function updateCamera(dt, t) {
   }
 
   if (state.phase === 'landing') {
-    // Caméra cinématique : la fusée descend vers le pas de tir
-    const rp = rocket.group.position;
-    camera.position.lerp(new THREE.Vector3(24, 8, 32), 1 - Math.exp(-dt * 2.5));
-    const target = new THREE.Vector3(rp.x, rp.y + 6, rp.z);
-    camLook.lerp(target, 1 - Math.exp(-dt * 4));
+    // Caméra cinématique : le véhicule d'arrivée descend vers le pas de tir
+    camera.position.lerp(new THREE.Vector3(48, 12, 58), 1 - Math.exp(-dt * 2.4));
+    const target = new THREE.Vector3(rp.x, rp.y + (rocket.vehicle?.plasma?.y || 3), rp.z);
+    camLook.lerp(target, 1 - Math.exp(-dt * 5));
     camera.lookAt(camLook);
     return;
   }
@@ -650,8 +916,65 @@ function updateCamera(dt, t) {
 const clock = new THREE.Clock();
 let elapsed = 0;
 
+function updateLiftoff() {
+  const t = rocket.flightTime;
+  const altKm = Math.min(100, (t / 4.3) * 100);
+  const v = 7900 * Math.pow(Math.min(1, t / 4.5), 0.85);
+  const rk = ROCKETS[state.rocketId];
+
+  if (t >= 1.05 && state.liftStage < 1) {
+    state.liftStage = 1;
+    el.flightPhase.textContent = 'Max-Q';
+    camShake = 0.9;
+    toast('Max-Q : pression dynamique maximale sur la structure.', 2400);
+  }
+  if (t >= 2.35 && state.liftStage < 2) {
+    state.liftStage = 2;
+    rocket.stage();
+    sound.staging();
+    el.flightPhase.textContent = 'Étage 1 séparé';
+    toast('Séparation du premier étage.', 2200);
+  }
+  if (t >= 3.7 && state.liftStage < 3) {
+    state.liftStage = 3;
+    el.flightPhase.textContent = 'Sortie de l’atmosphère';
+    toast('100 km : ligne de Kármán franchie, sortie de l’atmosphère.', 2600);
+    el.fade.classList.add('on'); // la Terre s'éloigne : on passe au noir de l'espace
+  }
+  el.flightStats.textContent = `${rk.name} · altitude ${fmtN(altKm, 1)} km · vitesse ${(v / 1000).toFixed(2).replace('.', ',')} km/s (${Math.round(v * 3.6).toLocaleString('fr-FR')} km/h)`;
+
+  if (t >= 4.55) {
+    camShake = 0;
+    sound.stopRumble(1.4);
+    beginTravel();
+  }
+}
+
+function updateLandingHUD() {
+  const to = state.destination;
+  if (!to) return;
+  const dest = DEST[to];
+  const alt = Math.max(0, rocket.group.position.y - MOUNT_TOP);
+  const lp = Math.min(1, rocket.landT / rocket.landDur);
+  if (dest.landing === 'aero') {
+    if (lp < 0.46) {
+      el.flightPhase.textContent = 'Entrée atmosphérique';
+      el.flightStats.textContent = `Vitesse d’entrée : ${dest.entryKmS.toFixed(1).replace('.', ',')} km/s · bouclier : ${dest.entryTemp} · altitude ${Math.round(alt).toLocaleString('fr-FR')} m`;
+    } else {
+      el.flightPhase.textContent = dest.arrive === 'capsule' ? 'Parachutes' : 'Descente freinée';
+      el.flightStats.textContent = `${dest.arriveName} · altitude ${Math.round(alt).toLocaleString('fr-FR')} m`;
+    }
+  } else if (dest.landing === 'aerostat') {
+    el.flightPhase.textContent = 'Approche de l’aérostat';
+    el.flightStats.textContent = `Ballon H₂ · altitude ${Math.round(alt).toLocaleString('fr-FR')} m · ${dest.landingLabel}`;
+  } else {
+    el.flightPhase.textContent = 'Descente propulsive';
+    el.flightStats.textContent = `Rétrofusée · altitude ${Math.round(alt).toLocaleString('fr-FR')} m · gravité ${fmtGravity(world.body.gravity)}`;
+  }
+}
+
 function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const dt = Math.min(clock.getDelta(), 0.05) * (state.timeScale || 1);
   elapsed += dt;
 
   if (travel.active) updateTravel(dt);
@@ -691,28 +1014,27 @@ function frame() {
     if (state.countdown <= 0) startLiftoff();
   }
 
+  if (state.phase === 'liftoff') updateLiftoff();
+
   rocket.update(dt, elapsed);
 
-  // Fin du décollage → voyage
-  if (state.phase === 'liftoff' && rocket.state === 'gone' && state.winTimer < 0) {
-    state.winTimer = 1.8;
-    sound.stopRumble(1.4);
-  }
-  if (state.winTimer > 0) {
-    state.winTimer -= dt;
-    if (state.winTimer <= 0) {
-      state.winTimer = -1;
-      if (state.phase === 'liftoff') beginTravel();
+  // Entrée / atterrissage : échecs ou réussite selon le choix du joueur
+  if (state.phase === 'landing' && !state.failDone) {
+    updateLandingHUD();
+    const lp = Math.min(1, rocket.landT / rocket.landDur);
+    if (state.verdict && state.verdict.stage === 'entry' && lp >= 0.24) {
+      failMission('entry');
+    } else if (state.verdict && state.verdict.stage === 'landing' && lp >= 0.78) {
+      failMission('landing');
+    } else if (rocket.state === 'idle') {
+      finishLanding();
     }
   }
-
-  // Fin de l'atterrissage
-  if (state.phase === 'landing' && rocket.state === 'idle') finishLanding();
 
   if (!travel.active) updateCamera(dt, elapsed);
 
   // Post-traitement : lumière volumétrique + flou de mouvement + étalonnage
-  const volOn = !travel.active;
+  const volOn = !travel.active && state.phase !== 'failed';
   postfx.setVolumetric(world.sunDir, camera, volOn ? (world.body.godRays || 0) : 0, world.body.godTint);
   let damp = 0.46;
   if (state.phase === 'travel') damp = 0.82;
@@ -726,11 +1048,24 @@ function frame() {
 
 // Accès de débogage (console du navigateur)
 window.__game = {
-  state, pos, rocket, keys, travel, sound, postfx,
-  startGame, startCountdown, beginTravel, loadBody, openMap, closeMap, chooseDestination, finishLanding,
+  state, pos, rocket, keys, travel, sound, postfx, player,
+  startGame, startCountdown, beginTravel, loadBody, openMap, closeMap, chooseDestination,
+  finishLanding, failMission, retryMission,
   setDestination(id) {
     state.destination = id;
     state.leg = makeLeg(state.bodyId, id);
+  },
+  selectMission(rocketId, suitId) {
+    state.rocketId = rocketId;
+    state.suitId = suitId;
+  },
+  /** Raccourci de test : destination + lanceur + combinaison, puis compte à rebours. */
+  quickMission(destId, rocketId, suitId) {
+    state.destination = destId;
+    state.leg = makeLeg(state.bodyId, destId);
+    state.rocketId = rocketId;
+    state.suitId = suitId;
+    startCountdown();
   },
   setCam(yaw, pitch, dist) {
     if (yaw !== undefined) camYaw = yaw;
